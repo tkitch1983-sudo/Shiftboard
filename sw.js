@@ -1,4 +1,4 @@
-const CACHE='neas-shift-board-shell-v153';
+const CACHE='neas-shift-board-shell-v154';
 const INJECT=[
   ['director-email-prompt.js','1'],
   ['config-recovery.js','1'],
@@ -52,7 +52,7 @@ const INJECT=[
   ['bonus-personal-overrides.js','1'],
   ['bonus-prediction-lido.js','3'],
   ['bonus-levels-editor.js','3'],
-  ['floater-bonus.js','1'],
+  ['floater-bonus.js','2'],
   ['bonus-excel-export.js','1'],
   ['invoice-lookup.js','1'],
   ['auto-update.js','3']

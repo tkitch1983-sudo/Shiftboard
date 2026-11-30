@@ -75,13 +75,67 @@ function refreshTotal(){
  el.textContent=money(total);
 }
 
+// Each note belongs to one bonus month and one person/site, not to employee records.
+function mayEditBonusNotes(){
+ try{return typeof canAccessBonusSheet==='function'&&canAccessBonusSheet()}catch(_e){return false}
+}
+function monthlyNotes(month,create=false){
+ const draft=monthDraft(month);if(!draft)return {};
+ if(!draft.sectionNotes||typeof draft.sectionNotes!=='object'||Array.isArray(draft.sectionNotes)){
+   if(!create)return {};
+   draft.sectionNotes={};
+ }
+ return draft.sectionNotes;
+}
+function noteKeys(){return ['tony','neil',...Object.keys(BONUS_SITE_RULES).map(key=>'site-'+key)]}
+function noteBox(key,month){
+ const note=monthlyNotes(month)[key]??'';
+ return '<label class="bonus-note-editor" style="display:block;padding:10px 12px;font-size:12px;font-weight:600;">Notes'+
+ '<textarea data-bonus-section-note="'+esc(key)+'" rows="3" placeholder="Add notes for this month..." style="display:block;width:100%;box-sizing:border-box;margin-top:5px;font-weight:400;resize:vertical;">'+esc(note)+'</textarea></label>';
+}
+function addMonthlyNoteBoxes(html){
+ if(typeof html!=='string'||!mayEditBonusNotes()||!html.includes('id="bonus-sheet-output"'))return html;
+ const template=document.createElement('template');template.innerHTML=html;
+ const output=template.content.querySelector('#bonus-sheet-output');if(!output)return html;
+ const month=monthValue();
+ noteKeys().forEach(key=>{
+   const id=key==='tony'||key==='neil'?'bonus-'+key+'-output':'bonus-'+key;
+   const card=output.querySelector('#'+id);
+   if(card&&!card.querySelector('[data-bonus-section-note]'))card.insertAdjacentHTML('beforeend',noteBox(key,month));
+ });
+ return template.innerHTML;
+}
+function captureMonthlyNote(field){
+ if(!mayEditBonusNotes()||!field||!field.matches('[data-bonus-section-note]'))return;
+ const key=field.dataset.bonusSectionNote;
+ if(noteKeys().includes(key))monthlyNotes(monthValue(),true)[key]=String(field.value||'');
+}
+document.addEventListener('input',function(e){captureMonthlyNote(e.target)},true);
+document.addEventListener('change',function(e){captureMonthlyNote(e.target)},true);
+document.addEventListener('click',function(e){
+ if(!mayEditBonusNotes())return;
+ const button=e.target&&e.target.closest?e.target.closest('[data-action]'):null;
+ if(button&&['save-bonus','bonus-print','bonus-download','bonus-site-print','bonus-site-download','bonus-person-print','bonus-person-download'].includes(button.dataset.action)){
+   document.querySelectorAll('[data-bonus-section-note]').forEach(captureMonthlyNote);
+ }
+},true);
+function printedMonthlyNote(key,month){
+ return '<div class="bonus-note-printed"><b>Notes</b><div>'+esc(monthlyNotes(month)[key]??'')+'</div></div>';
+}
+function bonusNotesPrintCss(combined){
+ return '<style id="bonus-monthly-notes-print-css">'+
+ '.bonus-note-editor,.bonus-note-printed{display:block!important;padding:7px 8px!important;margin-top:8px!important;font-size:11px!important;border:1px solid #aaa;break-inside:avoid;page-break-inside:avoid}'+
+ '.bonus-note-editor .report-field-value,.bonus-note-printed>div{display:block!important;min-height:25px!important;font-size:11px!important;white-space:pre-wrap!important;overflow-wrap:anywhere!important;font-weight:400!important;margin-top:4px}'+
+ (combined?'#bonus-tony-output .bonus-note-editor,#bonus-neil-output .bonus-note-editor{display:none!important}':'')+'</style>';
+}
+
 try{
  if(typeof renderAdminBonus==='function'){
    const previous=renderAdminBonus;
    renderAdminBonus=function(){
-     if(!isTony())return previous.apply(this,arguments);
-     if(window.__bonusTonyView==='floater')return page();
-     return addFloaterTab(previous.apply(this,arguments));
+     if(isTony()&&window.__bonusTonyView==='floater')return page();
+     const html=previous.apply(this,arguments);
+     return addMonthlyNoteBoxes(isTony()?addFloaterTab(html):html);
    };
    try{window.renderAdminBonus=renderAdminBonus}catch(_e){}
  }
@@ -175,6 +229,7 @@ function personalPrintSection(person,month){
  summaryRow('Davanti bonus ('+units+' units)',davanti)+summaryRow(tony?'Manual adjustment':'Owed / adjustment',adjustment)+
  (overridden?summaryRow('Calculated bonus',automatic)+summaryRow('Manual final override',total):'')+
  '<tr class="personal-total"><td>Final bonus payable</td><td>'+esc(money(total))+'</td></tr></tbody></table>'+
+ printedMonthlyNote(person,month)+
  '<p class="personal-note">Uses the selected month and saved adjustments. Save any changes before printing.</p></section>';
 }
 function personalPrintCss(combined){
@@ -202,15 +257,16 @@ try{
        doc.body.replaceChildren();
        if(brand)doc.body.appendChild(brand);
        doc.body.insertAdjacentHTML('beforeend',section);
-       doc.head.insertAdjacentHTML('beforeend',personalPrintCss(false));
+       doc.head.insertAdjacentHTML('beforeend',personalPrintCss(false)+bonusNotesPrintCss(false));
        return '<!doctype html>'+doc.documentElement.outerHTML;
      }
      if(out && sel==='#bonus-sheet-output' && isTony() &&
         (state.admin.bonusSite||'all')==='all'){
        const month=monthValue();
        const section=personalPrintSection('tony',month)+personalPrintSection('neil',month)+floaterPrintSection(month);
-       return out.replace('</head>',personalPrintCss(true)+'</head>').replace(/<\/body>/i,()=>section+'</body>');
+       return out.replace('</head>',personalPrintCss(true)+bonusNotesPrintCss(true)+'</head>').replace(/<\/body>/i,()=>section+'</body>');
      }
+     if(out&&(sel==='#bonus-sheet-output'||sel.startsWith('#bonus-site-')))return out.replace('</head>',bonusNotesPrintCss(false)+'</head>');
      if(!out||String(selector)!=='#bonus-floater-mlanglands')return out;
      const css='<style>@page{size:A4 portrait!important;margin:10mm!important}body{font-size:10px!important}.card{margin-bottom:5mm!important;padding:8px!important;overflow:visible!important}table{width:100%!important;min-width:0!important;font-size:9px!important}th,td{padding:5px!important}.no-print{display:none!important}.report-field-value{font-size:9px!important}</style>';
      return out.replace('</head>',css+'</head>');

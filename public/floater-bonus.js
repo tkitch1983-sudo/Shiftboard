@@ -136,15 +136,80 @@ function floaterPrintSection(month){
  '<p style="font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere;"><b>Month notes:</b> '+esc(data.note||'—')+'</p></section>';
 }
 
+// Personal print breakdowns use the same month, snapshots and bonus functions as the main sheet.
+function personalPrintSection(person,month){
+ const draft=monthDraft(month)||{}, tony=person==='tony';
+ let snaps=bonusSnapshotsForMonth(month)||{};
+ const predicting=month===new Date().toISOString().slice(0,7)&&!!state.admin.bonusPredictMode;
+ if(predicting)snaps=Object.fromEntries(Object.entries(snaps).map(([key,snap])=>[key,bonusProjectSnapshot(snap,month)]));
+ let sales=0,units=0,salesBonus=0;
+ const rows=Object.entries(BONUS_SITE_RULES).filter(([key,rule])=>tony?rule.tonyStart!=null:rule.groupActive!==false).map(([key,rule])=>{
+   const value=bonusAmount(snaps[key]?.total_current), count=bonusAmount(snaps[key]?.davanti);
+   sales+=value;
+   if(tony){
+     const pay=window.ShiftboardBonusLevels?window.ShiftboardBonusLevels.siteTurnover(key,'tony',value,month):bonusTier(value,rule.tonyStart,rule.tonyBase);
+     salesBonus+=pay;
+     return '<tr><td>'+esc(rule.label)+'</td><td>'+esc(money(value))+'</td><td>'+esc(money(pay))+'</td></tr>';
+   }
+   units+=count;
+   return '<tr><td>'+esc(rule.label)+'</td><td>'+esc(money(value))+'</td><td>'+esc(count)+'</td></tr>';
+ }).join('');
+ if(tony)units=Object.entries(snaps).filter(([key])=>key!=='gateshead').reduce((n,[,snap])=>n+bonusAmount(snap.davanti),0);
+ else salesBonus=bonusNeilTurnover(sales);
+ const davanti=tony?bonusTonyDavanti(units):bonusNeilDavanti(units);
+ const adjustment=bonusAmount(tony?draft.tonyAdjustment:draft.neilOwed);
+ const automatic=salesBonus+davanti+adjustment;
+ const raw=String((tony?draft.tonyOverride:draft.neilOverride)??'').trim();
+ const overridden=isTony()&&raw!==''&&Number.isFinite(Number(raw));
+ const total=overridden?Number(raw):automatic;
+ const name=tony?'Tony':'Neil';
+ const summaryRow=(label,value)=>'<tr><td>'+esc(label)+'</td><td>'+esc(money(value))+'</td></tr>';
+ const date=new Date(month+'-01T12:00:00').toLocaleDateString('en-GB',{month:'long',year:'numeric'});
+ return '<section class="personal-bonus-print" id="bonus-person-breakdown-'+person+'">'+
+ '<h2>'+name+' — Bonus Breakdown</h2><p>'+esc(date)+(predicting||Object.values(snaps).some(s=>s&&s.projected)?' · Includes projected figures':'')+'</p>'+
+ '<h3>'+(tony?'Site sales bonus':'Group turnover and Davanti')+'</h3>'+
+ '<table><thead><tr><th>Site</th><th>Turnover</th><th>'+(tony?'Sales bonus':'Davanti units')+'</th></tr></thead><tbody>'+rows+
+ '<tr class="personal-subtotal"><td>Total</td><td>'+esc(money(sales))+'</td><td>'+esc(tony?money(salesBonus):units)+'</td></tr></tbody></table>'+
+ '<p class="personal-note">'+(tony?'Gateshead excluded from personal turnover and Davanti calculations.':'Lido excluded from group calculations; turnover bonus is calculated on the group total.')+'</p>'+
+ '<h3>Bonus calculation</h3><table><tbody>'+summaryRow(tony?'Site sales bonus':'Group turnover bonus',salesBonus)+
+ summaryRow('Davanti bonus ('+units+' units)',davanti)+summaryRow(tony?'Manual adjustment':'Owed / adjustment',adjustment)+
+ (overridden?summaryRow('Calculated bonus',automatic)+summaryRow('Manual final override',total):'')+
+ '<tr class="personal-total"><td>Final bonus payable</td><td>'+esc(money(total))+'</td></tr></tbody></table>'+
+ '<p class="personal-note">Uses the selected month and saved adjustments. Save any changes before printing.</p></section>';
+}
+function personalPrintCss(combined){
+ return '<style id="personal-bonus-print-css">'+
+ '.personal-bonus-print{color:#111;max-width:100%;'+(combined?'break-before:page;page-break-before:always;':'')+'}'+
+ '.personal-bonus-print h2{font-size:19px;margin:0 0 5px}.personal-bonus-print h3{font-size:13px;margin:14px 0 5px}.personal-bonus-print p{font-size:11px;margin:4px 0 8px}'+
+ '.personal-bonus-print table{width:100%!important;min-width:0!important;table-layout:auto!important;font-size:11px!important;border-collapse:collapse}'+
+ '.personal-bonus-print th,.personal-bonus-print td{font-size:11px!important;padding:5px 7px!important;line-height:1.25!important;border:1px solid #aaa}'+
+ '.personal-bonus-print th:not(:first-child),.personal-bonus-print td:not(:first-child){text-align:right}.personal-bonus-print .personal-subtotal{font-weight:bold;background:#eee}'+
+ '.personal-bonus-print .personal-total td{font-size:15px!important;font-weight:bold;border-top:2px solid #222}.personal-bonus-print .personal-note{font-size:10px;color:#555}'+
+ '</style>';
+}
+
 try{
  if(typeof selectedReportHtml==='function'){
    const previousReport=selectedReportHtml;
    selectedReportHtml=function(selector,title,orientation){
      let out=previousReport.apply(this,arguments);
-     if(out && String(selector)==='#bonus-sheet-output' && isTony() &&
+     const sel=String(selector);
+     if(out && (sel==='#bonus-tony-output'||sel==='#bonus-neil-output') && typeof canAccessBonusSheet==='function' && canAccessBonusSheet()){
+       const person=sel==='#bonus-tony-output'?'tony':'neil';
+       const section=personalPrintSection(person,monthValue());
+       const doc=new DOMParser().parseFromString(out,'text/html');
+       const brand=doc.body.querySelector('.bonus-print-brand');
+       doc.body.replaceChildren();
+       if(brand)doc.body.appendChild(brand);
+       doc.body.insertAdjacentHTML('beforeend',section);
+       doc.head.insertAdjacentHTML('beforeend',personalPrintCss(false));
+       return '<!doctype html>'+doc.documentElement.outerHTML;
+     }
+     if(out && sel==='#bonus-sheet-output' && isTony() &&
         (state.admin.bonusSite||'all')==='all'){
-       const section=floaterPrintSection(monthValue());
-       return out.replace(/<\/body>/i,()=>section+'</body>');
+       const month=monthValue();
+       const section=personalPrintSection('tony',month)+personalPrintSection('neil',month)+floaterPrintSection(month);
+       return out.replace('</head>',personalPrintCss(true)+'</head>').replace(/<\/body>/i,()=>section+'</body>');
      }
      if(!out||String(selector)!=='#bonus-floater-mlanglands')return out;
      const css='<style>@page{size:A4 portrait!important;margin:10mm!important}body{font-size:10px!important}.card{margin-bottom:5mm!important;padding:8px!important;overflow:visible!important}table{width:100%!important;min-width:0!important;font-size:9px!important}th,td{padding:5px!important}.no-print{display:none!important}.report-field-value{font-size:9px!important}</style>';

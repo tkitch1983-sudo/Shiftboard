@@ -119,11 +119,33 @@ document.addEventListener('change',function(e){
  try{if(typeof render==='function')render()}catch(_e){}
 },true);
 
+// Print the saved floater breakdown only with Tony's unfiltered monthly pack.
+function floaterPrintSection(month){
+ const draft=monthDraft(month), saved=draft&&draft.floaterMLanglands;
+ const data={sites:(saved&&saved.sites)||{},adjustment:saved&&saved.adjustment,note:saved&&saved.note};
+ const titleDate=new Date(month+'-01T12:00:00').toLocaleDateString('en-GB',{month:'long',year:'numeric'});
+ const rows=order.map(key=>{
+   const item=data.sites[key]||{};
+   return '<tr><td>'+esc(labelFor(key))+'</td><td style="text-align:right">'+esc(money(item.amount))+'</td><td style="white-space:pre-wrap">'+esc(item.note||'')+'</td></tr>';
+ }).join('');
+ return '<section id="bonus-site-floaters" class="card floater-print-page" style="break-before:page;page-break-before:always;">'+
+ '<h2 style="font-size:16px;margin:0 0 8px;">M Langlands — Floater Bonus</h2><p style="font-size:11px;margin:0 0 10px;">'+esc(titleDate)+'</p>'+
+ '<table style="width:100%;min-width:0;"><thead><tr><th style="width:24%;">Site</th><th style="width:20%;">Bonus amount</th><th>Notes</th></tr></thead><tbody>'+rows+
+ '<tr><td>Final adjustment / other</td><td style="text-align:right">'+esc(money(data.adjustment))+'</td><td></td></tr>'+
+ '<tr style="font-weight:800"><td>Total floater bonus</td><td style="text-align:right">'+esc(money(totalFromData(data)))+'</td><td></td></tr></tbody></table>'+
+ '<p style="font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere;"><b>Month notes:</b> '+esc(data.note||'—')+'</p></section>';
+}
+
 try{
  if(typeof selectedReportHtml==='function'){
    const previousReport=selectedReportHtml;
    selectedReportHtml=function(selector,title,orientation){
      let out=previousReport.apply(this,arguments);
+     if(out && String(selector)==='#bonus-sheet-output' && isTony() &&
+        (state.admin.bonusSite||'all')==='all'){
+       const section=floaterPrintSection(monthValue());
+       return out.replace(/<\/body>/i,()=>section+'</body>');
+     }
      if(!out||String(selector)!=='#bonus-floater-mlanglands')return out;
      const css='<style>@page{size:A4 portrait!important;margin:10mm!important}body{font-size:10px!important}.card{margin-bottom:5mm!important;padding:8px!important;overflow:visible!important}table{width:100%!important;min-width:0!important;font-size:9px!important}th,td{padding:5px!important}.no-print{display:none!important}.report-field-value{font-size:9px!important}</style>';
      return out.replace('</head>',css+'</head>');

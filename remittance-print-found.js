@@ -84,7 +84,10 @@
     if(busy) return;
     const card=findCard();
     if(!card) return;
-    const items=uniqueFound(card);
+    const selectedSite=window.NEASRemittances?.selectedSite?.()||"";
+    const data=window.NEASRemittances?.printableRemittances?.();
+    const seen=new Set();
+    const items=Array.isArray(data)?data.filter(x=>(!selectedSite||x.site===selectedSite)&&!seen.has(x.documentId)&&seen.add(x.documentId)):uniqueFound(card);
     if(!items.length){
       if(typeof window.showToast==="function") window.showToast("There are no found remittances to print.");
       return;
@@ -93,7 +96,7 @@
     const printWindow=window.open("about:blank","_blank");
     if(printWindow){
       try{
-        printWindow.document.title="Preparing remittance print pack";
+        printWindow.document.title="Preparing "+(selectedSite||"all sites")+" remittance print pack";
         printWindow.document.body.innerHTML="<p style='font-family:Arial,sans-serif;padding:24px'>Preparing "+items.length+" found remittance PDF"+(items.length===1?"":"s")+"…</p>";
       }catch(_e){}
     }
@@ -106,7 +109,7 @@
     try{
       await loadPdfLib();
       const merged=await window.PDFLib.PDFDocument.create();
-      let added=0, skipped=0;
+      let added=0, skipped=0; const failed=[];
 
       for(let i=0;i<items.length;i++){
         const item=items[i];
@@ -116,13 +119,13 @@
           const response=await fetch(url,{cache:"no-store"});
           if(!response.ok) throw new Error("PDF download failed");
           const bytes=await response.arrayBuffer();
-          const source=await window.PDFLib.PDFDocument.load(bytes,{ignoreEncryption:true});
+          const source=await window.PDFLib.PDFDocument.load(bytes);
           const pages=await merged.copyPages(source,source.getPageIndices());
           pages.forEach(page=>merged.addPage(page));
           added++;
         }catch(err){
           console.warn("Skipped remittance in print pack",item.documentId,err);
-          skipped++;
+          skipped++; failed.push(item.supplier+" "+item.amount+" ("+(err.message||"PDF failed")+")");
         }
       }
 
@@ -132,7 +135,7 @@
       const blob=new Blob([bytes],{type:"application/pdf"});
       const blobUrl=URL.createObjectURL(blob);
       const msg="Print pack ready: "+added+" remittance"+(added===1?"":"s")+(skipped?" · "+skipped+" skipped":"")+".";
-      setStatus(card,msg+" Use the print button in the PDF viewer.");
+      setStatus(findCard()||card,msg+" Use the print button in the PDF viewer."+(failed.length?" Not included: "+failed.join("; "):""));
       if(typeof window.showToast==="function") window.showToast(msg);
 
       if(printWindow){
@@ -169,16 +172,16 @@
     const controls=header?.querySelector("div:last-child");
     if(!controls) return;
 
-    const found=[...card.querySelectorAll("tbody tr")].filter(row=>
-      (row.querySelector("td")?.textContent||"").trim().toUpperCase()==="FOUND"
-    ).length;
+    const site=window.NEASRemittances?.selectedSite?.()||"";
+    const items=window.NEASRemittances?.printableRemittances?.()||[];
+    const found=items.filter(x=>!site||x.site===site).length;
     if(!found) return;
 
     const button=document.createElement("button");
     button.type="button";
     button.className="btn-sm approve";
     button.dataset.remitPrintFound="1";
-    button.textContent="Print found";
+    button.textContent="Print found — "+(site||"all sites")+" ("+found+")";
     button.addEventListener("click",printFound);
     controls.prepend(button);
   }

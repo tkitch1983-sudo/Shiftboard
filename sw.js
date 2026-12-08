@@ -1,4 +1,4 @@
-const CACHE='neas-shift-board-shell-v156';
+const CACHE='neas-shift-board-shell-v157';
 const INJECT=[
   ['director-email-prompt.js','1'],
   ['config-recovery.js','1'],
@@ -55,6 +55,7 @@ const INJECT=[
   ['floater-bonus.js','4'],
   ['bonus-excel-export.js','1'],
   ['invoice-lookup.js','1'],
+  ['prestige-reconciliation.js','1'],
   ['auto-update.js','3']
 ];
 const SHELL=['./','./manifest.webmanifest','./icon-192.png','./icon-512.png','./icon-180.png',...INJECT.map(([f])=>'./'+f)];
@@ -91,7 +92,7 @@ self.addEventListener('fetch',event=>{
   // Job reports change frequently. Network-first prevents a previously cached
   // jobs-report.js/profit-review.js file from hiding newly deployed dashboards.
   // The last verified copy remains available when the device is offline.
-  if(/^\/(?:jobs-report|profit-review|remittances|invoice-lookup)\.js$/.test(url.pathname)){
+  if(/^\/(?:jobs-report|profit-review|remittances|invoice-lookup|prestige-reconciliation)\.js$/.test(url.pathname)){
     event.respondWith((async()=>{
       try{
         const fresh=await fetch(req,{cache:'no-store'});

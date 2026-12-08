@@ -213,20 +213,22 @@
     const stale=rawState==="running" && (!Number.isFinite(lastActivity)||Date.now()-lastActivity>180000);
     const status=stale?"error":rawState;
     const active=status==="running";
+    const queued=status==="partial";
+    const scanBusy=active||queued;
     const tone=status==="error"?"#ef4444":active||status==="ok"?"#57bd91":"#e8b04c";
-    const label=active?"SCANNING":status==="error"?"STOPPED / NEEDS RETRY":status==="partial"?"QUEUED — NEXT PASS AUTOMATIC":status==="ok"?"IDLE — LAST CHECK FINISHED":status==="needs_connection"?"NOT CONNECTED":"IDLE";
+    const label=active?"SCANNING":status==="error"?"STOPPED / NEEDS RETRY":status==="partial"?"MANUAL SCAN — NEXT BATCH QUEUED":status==="ok"?"IDLE — LAST CHECK FINISHED":status==="needs_connection"?"NOT CONNECTED":"IDLE";
     const activityText=scan.updated_at?dateTimeLabel(scan.updated_at):"—";
     return '<div class="card" style="border-left:4px solid '+tone+';">'
       +'<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">'
-      +'<div><b>remittance@neautoservices.com connected</b>'
+      +'<div><b>9 approved mailboxes available</b>'
       +'<div role="status" aria-live="polite" style="display:flex;align-items:center;gap:8px;margin:10px 0 4px;color:'+tone+';font-weight:700;font-size:12px;"><span aria-hidden="true" style="width:10px;height:10px;border-radius:50%;background:'+tone+';display:inline-block;"></span>'+esc(label)+'</div>'
       +'<div style="font-size:11px;color:var(--muted-2);">Last scanner activity: '+activityText+' · Started: '+dateTimeLabel(scan.last_scan_started_at)+'</div>'
       +'<div style="font-size:12px;color:var(--muted);margin-top:4px;">'+esc(msg)+'</div>'
-      +'<div style="font-size:11px;color:var(--muted-2);margin-top:5px;">Last completed: '+dateTimeLabel(scan.last_scan_completed_at)+' · automatic check every 3 hours</div>'
-      +'<div style="font-size:11px;color:var(--muted-2);margin-top:3px;">Sources: remittance@ + Tony’s authorised mailbox · read only · remittance/payment PDFs only</div></div>'
+      +'<div style="font-size:11px;color:var(--muted-2);margin-top:5px;">Last completed: '+dateTimeLabel(scan.last_scan_completed_at)+' · manual checks only</div>'
+      +'<div style="font-size:11px;color:var(--muted-2);margin-top:3px;">Sites: Peterlee, Hartlepool, Middlesbrough, Gateshead, Fairfield, Chester-le-Street, Seaham and Lido + Remittance. Existing authorised Tony, Jack and Shiftboard sources are retained. Read only.</div></div>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;">'
-      +'<button type="button" class="add-btn" data-remit-action="scan"'+(active?' disabled aria-disabled="true"':'')+'>Check now</button>'
-      +'<button type="button" class="add-btn" data-remit-action="full-scan"'+(active?' disabled aria-disabled="true"':'')+'>Build / extend library</button>'
+      +'<button type="button" class="add-btn" data-remit-action="scan"'+(scanBusy?' disabled aria-disabled="true"':'')+'>Check now</button>'
+      +'<button type="button" class="add-btn" data-remit-action="full-scan"'+(scanBusy?' disabled aria-disabled="true"':'')+'>Build / extend library</button>'
       +'</div></div></div>';
   }
 

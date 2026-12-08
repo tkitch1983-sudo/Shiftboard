@@ -65,8 +65,38 @@
     });
     const data=await res.json().catch(()=>({}));
     if(!res.ok || !data.url) throw new Error(data.error||"Could not open a matched remittance PDF.");
-    return data.url;
+    return data;
   }
+
+  let pdfJsPromise=null;
+  async function protectedPdf(bytes,password){
+    await loadPdfLib();
+    const base="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/";
+    if(!pdfJsPromise) pdfJsPromise=import(base+"pdf.min.mjs").then(lib=>{
+      lib.GlobalWorkerOptions.workerSrc=base+"pdf.worker.min.mjs";return lib;
+    }).catch(e=>{pdfJsPromise=null;throw e;});
+    const lib=await pdfJsPromise;
+    const task=lib.getDocument({data:new Uint8Array(bytes),password,isEvalSupported:false,maxImageSize:16777216});
+    try{
+      const doc=await task.promise;
+      if(doc.numPages>30) throw new Error("Protected PDF exceeds print page limit");
+      const output=await window.PDFLib.PDFDocument.create();
+      for(let i=1;i<=doc.numPages;i++){
+        const page=await doc.getPage(i);
+        const size=page.getViewport({scale:1}), viewport=page.getViewport({scale:2.5});
+        const canvas=document.createElement("canvas");
+        canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+        try{
+          await page.render({canvasContext:canvas.getContext("2d"),viewport,background:"white"}).promise;
+          const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Page render failed")),"image/png"));
+          const image=await output.embedPng(await blob.arrayBuffer());
+          output.addPage([size.width,size.height]).drawImage(image,{x:0,y:0,width:size.width,height:size.height});
+        }finally{canvas.width=canvas.height=0;page.cleanup();}
+      }
+      return output;
+    }finally{await task.destroy();}
+  }
+  window.NEASRemittanceProtectedPdf=async(bytes,password)=>await (await protectedPdf(bytes,password)).save();
 
   function setStatus(card,message){
     let el=card.querySelector("[data-remit-print-status]");
@@ -115,16 +145,16 @@
         const item=items[i];
         setStatus(card,"Preparing print pack: "+(i+1)+" of "+items.length+" · "+item.supplier+" "+item.amount);
         try{
-          const url=await getPdfUrl(item.documentId);
-          const response=await fetch(url,{cache:"no-store"});
+          const result=await getPdfUrl(item.documentId);
+          const response=await fetch(result.url,{cache:"no-store"});
           if(!response.ok) throw new Error("PDF download failed");
           const bytes=await response.arrayBuffer();
-          const source=await window.PDFLib.PDFDocument.load(bytes);
+          const source=result.access_code?await protectedPdf(bytes,result.access_code):await window.PDFLib.PDFDocument.load(bytes);
           const pages=await merged.copyPages(source,source.getPageIndices());
           pages.forEach(page=>merged.addPage(page));
           added++;
         }catch(err){
-          console.warn("Skipped remittance in print pack",item.documentId,err);
+          console.warn("Skipped remittance in print pack",item.documentId);
           skipped++; failed.push(item.supplier+" "+item.amount+" ("+(err.message||"PDF failed")+")");
         }
       }

@@ -297,7 +297,7 @@
   }
   function renderTargets(){
     const clearedCount=(local.targets||[]).filter(t=>t.status==="ignored").length;
-    const foundCount=(local.targets||[]).filter(t=>t.status==="found").length;
+    const foundCount=(local.targets||[]).filter(t=>t.status==="found"&&(!local.siteFilter||remittanceSite(t)===local.siteFilter)).length;
     const visible=(local.targets||[]).filter(t=>(local.showCleared || t.status!=="ignored")&&(!local.siteFilter||remittanceSite(t)===local.siteFilter));
     const rows=visible.slice(0,250).map(t=>{
       const doc=t.matched_document_id?docById(t.matched_document_id):null;
@@ -345,7 +345,7 @@
       +'<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px;">'
       +'<div><b style="font-size:15px;">Remittances to find</b><div style="font-size:11px;color:var(--muted-2);margin-top:3px;">Forward Jack’s list to Shiftboard and these entries are created automatically. Once printed, clear completed matches to keep this list tidy.</div></div>'
       +'<div style="display:flex;gap:7px;flex-wrap:wrap;">'
-      +(foundCount?'<button type="button" class="btn-sm approve" data-remit-action="clear-all-found">Clear all '+foundCount+' found</button>':'')
+      +(foundCount?'<button type="button" class="btn-sm approve" data-remit-action="clear-all-found">Clear '+foundCount+' found — '+esc(local.siteFilter||'all sites')+'</button>':'')
       +(clearedCount?'<button type="button" class="btn-sm" data-remit-action="toggle-cleared">'+(local.showCleared?'Hide cleared':'Show cleared ('+clearedCount+')')+'</button>':'')
       +'</div></div>'
       +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;"><label for="remit-site-filter">Site</label><select id="remit-site-filter"><option value="">All sites</option>'+[...new Set((local.targets||[]).filter(t=>t.status!=="ignored").map(remittanceSite))].sort().map(site=>'<option value="'+esc(site)+'"'+(local.siteFilter===site?' selected':'')+'>'+esc(site)+'</option>').join("")+'</select></div>'
@@ -604,15 +604,21 @@
   }
 
   async function clearAllFound(){
-    const found=(local.targets||[]).filter(t=>t.status==="found");
+    const site=local.siteFilter;
+    const found=(local.targets||[]).filter(t=>t.status==="found"&&(!site||remittanceSite(t)===site));
     if(!found.length) return;
+    if(!window.confirm("Confirm "+found.length+" matched payments for "+(site||"all sites")+" have been printed and can be cleared?")) return;
     try{
-      await rest("remittance_targets?status=eq.found",{
-        method:"PATCH",
-        headers:Object.assign(await authHeaders(),{"Prefer":"return=minimal"}),
-        body:{status:"ignored",updated_at:new Date().toISOString()}
-      });
-      local.notice="Cleared "+found.length+" printed remittance"+(found.length===1?"":"s")+". They remain available under Show cleared.";
+      for(let i=0;i<found.length;i+=50){
+        const ids=found.slice(i,i+50).map(t=>t.id).filter(id=>/^[a-f0-9-]{36}$/i.test(id));
+        if(!ids.length) continue;
+        await rest("remittance_targets?status=eq.found&id=in.("+ids.join(",")+")",{
+          method:"PATCH",
+          headers:Object.assign(await authHeaders(),{"Prefer":"return=minimal"}),
+          body:{status:"ignored",updated_at:new Date().toISOString()}
+        });
+      }
+      local.notice="Cleared "+found.length+" printed remittance"+(found.length===1?"":"s")+" for "+(site||"all sites")+". They remain available under Show cleared.";
       local.loaded=false; await load(true);
     }catch(e){ showToast(e.message||"Could not clear completed remittances.",true); }
   }

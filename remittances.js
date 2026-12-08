@@ -89,6 +89,16 @@
     return txt ? JSON.parse(txt) : null;
   }
 
+  async function restAll(path){
+    const rows=[];
+    for(let offset=0;;offset+=1000){
+      const page=await rest(path+"&limit=1000&offset="+offset);
+      if(!Array.isArray(page)) throw new Error("Invalid remittance data page");
+      rows.push(...page);
+      if(page.length<1000) return rows;
+    }
+  }
+
   async function load(force){
     if(local.loading) return;
     if(local.loaded && !force) return;
@@ -96,8 +106,8 @@
     try{
       const results = await Promise.all([
         api("status"),
-        rest("remittance_documents?select=id,supplier,site_hint,payment_date,payment_amount,candidate_amounts,received_at,sender_email,sender_name,subject,attachment_name,attachment_size,indexed_at&order=received_at.desc&limit=1500"),
-        rest("remittance_targets?select=id,supplier,payment_date,amount,status,matched_document_id,matched_amount_difference_pence,matched_date_lag_days,matched_rule,possible_invoice_site,possible_invoice_number,possible_job_number,possible_invoice_date,possible_invoice_amount,possible_invoice_account,possible_invoice_confidence,possible_invoice_reason,source_subject,source_text,source_received_at,created_at,updated_at&order=payment_date.desc,amount.desc&limit=1500"),
+        restAll("remittance_documents?select=id,supplier,site_hint,payment_date,payment_amount,candidate_amounts,received_at,sender_email,sender_name,subject,attachment_name,attachment_size,indexed_at&order=received_at.desc,id.asc"),
+        restAll("remittance_targets?select=id,supplier,payment_date,amount,status,matched_document_id,matched_amount_difference_pence,matched_date_lag_days,matched_rule,possible_invoice_site,possible_invoice_number,possible_job_number,possible_invoice_date,possible_invoice_amount,possible_invoice_account,possible_invoice_confidence,possible_invoice_reason,source_subject,source_text,source_received_at,created_at,updated_at&order=payment_date.desc,amount.desc,id.asc"),
         rest("remittance_supplier_rules?select=supplier_key,display_name,deduction_percent,deduction_vat_percent,notes&active=eq.true&order=display_name.asc")
       ]);
       local.status=results[0]||{};
@@ -204,7 +214,7 @@
     const status=stale?"error":rawState;
     const active=status==="running";
     const tone=status==="error"?"var(--red)":active||status==="ok"?"var(--green)":"var(--amber)";
-    const label=active?"SCANNING":status==="error"?"STOPPED / NEEDS RETRY":status==="partial"?"PAUSED — MORE TO CHECK":status==="ok"?"IDLE — LAST CHECK FINISHED":status==="needs_connection"?"NOT CONNECTED":"IDLE";
+    const label=active?"SCANNING":status==="error"?"STOPPED / NEEDS RETRY":status==="partial"?"QUEUED — NEXT PASS AUTOMATIC":status==="ok"?"IDLE — LAST CHECK FINISHED":status==="needs_connection"?"NOT CONNECTED":"IDLE";
     const activityText=scan.updated_at?dateTimeLabel(scan.updated_at):"—";
     return '<div class="card" style="border-left:4px solid '+tone+';">'
       +'<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">'

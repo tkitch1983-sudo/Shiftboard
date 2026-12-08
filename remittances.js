@@ -213,7 +213,7 @@
     const stale=rawState==="running" && (!Number.isFinite(lastActivity)||Date.now()-lastActivity>180000);
     const status=stale?"error":rawState;
     const active=status==="running";
-    const tone=status==="error"?"var(--red)":active||status==="ok"?"var(--green)":"var(--amber)";
+    const tone=status==="error"?"#ef4444":active||status==="ok"?"#57bd91":"#e8b04c";
     const label=active?"SCANNING":status==="error"?"STOPPED / NEEDS RETRY":status==="partial"?"QUEUED — NEXT PASS AUTOMATIC":status==="ok"?"IDLE — LAST CHECK FINISHED":status==="needs_connection"?"NOT CONNECTED":"IDLE";
     const activityText=scan.updated_at?dateTimeLabel(scan.updated_at):"—";
     return '<div class="card" style="border-left:4px solid '+tone+';">'
@@ -479,7 +479,16 @@
   async function openPdf(id){
     try{
       const result=await api("pdf_url",{document_id:id});
-      showPdfViewer(result&&result.url,"Remittance PDF");
+      if(result?.access_code && window.NEASRemittanceProtectedPdf){
+        const response=await fetch(result.url,{cache:"no-store"});
+        if(!response.ok) throw new Error("Protected remittance download failed");
+        const bytes=await window.NEASRemittanceProtectedPdf(await response.arrayBuffer(),result.access_code);
+        const url=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+        showPdfViewer(url,"ALD remittance — print copy");
+        setTimeout(()=>URL.revokeObjectURL(url),10*60*1000);
+      }else if(result?.access_code){
+        showPdfViewer(result.url,"ALD remittance — use the separate access-code email");
+      }else showPdfViewer(result&&result.url,"Remittance PDF");
     }catch(e){
       showToast(e.message||"Could not open PDF.",true);
     }
@@ -778,7 +787,7 @@
   const helpers=[
     ["./remittance-ask.js?v=1","remitAskDirectLoader"],
     ["./remittance-live-refresh.js?v=2","remitLiveDirectLoader"],
-    ["./remittance-print-found.js?v=2","remitPrintDirectLoader"]
+    ["./remittance-print-found.js?v=3","remitPrintDirectLoader"]
   ];
   for(const [src,key] of helpers){
     if(document.querySelector('script[data-'+key+']')) continue;

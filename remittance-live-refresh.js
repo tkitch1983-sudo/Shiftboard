@@ -3,11 +3,12 @@
   let refreshing=false;
 
   function onRemittancePage(){
-    return !!(window.state && state.view==="admin" && state.admin && state.admin.tab==="remittances");
+    return !!(typeof state!=="undefined" && state.view==="admin" && state.admin && state.admin.tab==="remittances");
   }
 
   async function refresh(){
     if(refreshing || !onRemittancePage() || !window.NEASRemittances || typeof window.NEASRemittances.load!=="function") return;
+    if(document.hidden || document.activeElement?.matches("input, textarea, select")) return;
     refreshing=true;
     try{
       await window.NEASRemittances.load();

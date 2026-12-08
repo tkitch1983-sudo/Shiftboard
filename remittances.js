@@ -7,7 +7,7 @@
     status:null, docs:[], targets:[], rules:[],
     filter:{date:"",amount:"",supplier:""},
     selectedTargetId:null,
-    showCleared:false,
+    showCleared:false, siteFilter:"",
     connectSession:null, connectCode:"", connectUri:"", connectInterval:8,
     notice:"",
     autoSupplier:"arval", autoPayment:"", autoValues:"", autoResults:[], autoGrossTarget:null,
@@ -285,10 +285,20 @@
       +results+'</div>';
   }
 
+  function remittanceSite(t){
+    const subject=String(t.source_subject||"").replace(/^\s*(?:(?:fw|fwd|re)\s*:\s*)+/i,"").trim().toLowerCase();
+    const names={"chester":"Chester","chester-le-street":"Chester","fairfield":"Fairfield","gateshead":"Gateshead","hartlepool":"Hartlepool","middlesbrough":"Middlesbrough","boro":"Middlesbrough","peterlee":"Peterlee","seaham":"Seaham","lido":"Lido"};
+    return names[subject]||"Unassigned";
+  }
+  function printableRemittances(){
+    return (local.targets||[]).filter(t=>t.status==="found"&&t.matched_document_id).map(t=>({
+      documentId:t.matched_document_id,site:remittanceSite(t),supplier:t.supplier,bankDate:dateLabel(t.payment_date),amount:money(t.amount)
+    }));
+  }
   function renderTargets(){
     const clearedCount=(local.targets||[]).filter(t=>t.status==="ignored").length;
     const foundCount=(local.targets||[]).filter(t=>t.status==="found").length;
-    const visible=(local.targets||[]).filter(t=>local.showCleared ? true : t.status!=="ignored");
+    const visible=(local.targets||[]).filter(t=>(local.showCleared || t.status!=="ignored")&&(!local.siteFilter||remittanceSite(t)===local.siteFilter));
     const rows=visible.slice(0,250).map(t=>{
       const doc=t.matched_document_id?docById(t.matched_document_id):null;
       const status=t.status==="found"
@@ -338,6 +348,7 @@
       +(foundCount?'<button type="button" class="btn-sm approve" data-remit-action="clear-all-found">Clear all '+foundCount+' found</button>':'')
       +(clearedCount?'<button type="button" class="btn-sm" data-remit-action="toggle-cleared">'+(local.showCleared?'Hide cleared':'Show cleared ('+clearedCount+')')+'</button>':'')
       +'</div></div>'
+      +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;"><label for="remit-site-filter">Site</label><select id="remit-site-filter"><option value="">All sites</option>'+[...new Set((local.targets||[]).filter(t=>t.status!=="ignored").map(remittanceSite))].sort().map(site=>'<option value="'+esc(site)+'"'+(local.siteFilter===site?' selected':'')+'>'+esc(site)+'</option>').join("")+'</select></div>'
       +'<div class="form-row" style="padding:10px;border:1px solid var(--line-soft);">'
       +'<div class="field"><label>Supplier</label><input id="remit-add-supplier" placeholder="Arval"></div>'
       +'<div class="field"><label>Bank date</label><input id="remit-add-date" type="date"></div>'
@@ -723,6 +734,7 @@
     }
   });
   document.addEventListener("change", e=>{
+    if(e.target.id==="remit-site-filter"){local.siteFilter=e.target.value;renderNow();return;}
     const filter=e.target.closest("[data-remit-filter]");
     if(filter){ local.filter[filter.dataset.remitFilter]=filter.value; renderNow(); return; }
     const auto=e.target.closest("[data-remit-auto]");
@@ -755,6 +767,8 @@
 
   window.NEASRemittances = {
     render: renderPanel,
+    printableRemittances,
+    selectedSite:()=>local.siteFilter,
     refresh,
     load: ()=>load(true)
   };
@@ -764,7 +778,7 @@
   const helpers=[
     ["./remittance-ask.js?v=1","remitAskDirectLoader"],
     ["./remittance-live-refresh.js?v=2","remitLiveDirectLoader"],
-    ["./remittance-print-found.js?v=1","remitPrintDirectLoader"]
+    ["./remittance-print-found.js?v=2","remitPrintDirectLoader"]
   ];
   for(const [src,key] of helpers){
     if(document.querySelector('script[data-'+key+']')) continue;

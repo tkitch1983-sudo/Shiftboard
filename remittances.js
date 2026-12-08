@@ -198,16 +198,25 @@
         +connect+'</div>';
     }
     const msg=scan.last_scan_message||"Connected and ready.";
-    const tone=scan.last_scan_status==="error"?"var(--red)":scan.last_scan_status==="ok"?"var(--green)":"var(--amber)";
+    const rawState=scan.last_scan_status||"idle";
+    const lastActivity=Date.parse(scan.updated_at||scan.last_scan_started_at||"");
+    const stale=rawState==="running" && (!Number.isFinite(lastActivity)||Date.now()-lastActivity>180000);
+    const status=stale?"error":rawState;
+    const active=status==="running";
+    const tone=status==="error"?"var(--red)":active||status==="ok"?"var(--green)":"var(--amber)";
+    const label=active?"SCANNING":status==="error"?"STOPPED / NEEDS RETRY":status==="partial"?"PAUSED — MORE TO CHECK":status==="ok"?"IDLE — LAST CHECK FINISHED":status==="needs_connection"?"NOT CONNECTED":"IDLE";
+    const activityText=scan.updated_at?dateTimeLabel(scan.updated_at):"—";
     return '<div class="card" style="border-left:4px solid '+tone+';">'
       +'<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">'
       +'<div><b>remittance@neautoservices.com connected</b>'
+      +'<div role="status" aria-live="polite" style="display:flex;align-items:center;gap:8px;margin:10px 0 4px;color:'+tone+';font-weight:700;font-size:12px;"><span aria-hidden="true" style="width:10px;height:10px;border-radius:50%;background:'+tone+';display:inline-block;"></span>'+esc(label)+'</div>'
+      +'<div style="font-size:11px;color:var(--muted-2);">Last scanner activity: '+activityText+' · Started: '+dateTimeLabel(scan.last_scan_started_at)+'</div>'
       +'<div style="font-size:12px;color:var(--muted);margin-top:4px;">'+esc(msg)+'</div>'
       +'<div style="font-size:11px;color:var(--muted-2);margin-top:5px;">Last completed: '+dateTimeLabel(scan.last_scan_completed_at)+' · automatic check every 3 hours</div>'
       +'<div style="font-size:11px;color:var(--muted-2);margin-top:3px;">Sources: remittance@ + Tony’s authorised mailbox · read only · remittance/payment PDFs only</div></div>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;">'
-      +'<button type="button" class="add-btn" data-remit-action="scan">Check now</button>'
-      +'<button type="button" class="add-btn" data-remit-action="full-scan">Build / extend library</button>'
+      +'<button type="button" class="add-btn" data-remit-action="scan"'+(active?' disabled aria-disabled="true"':'')+'>Check now</button>'
+      +'<button type="button" class="add-btn" data-remit-action="full-scan"'+(active?' disabled aria-disabled="true"':'')+'>Build / extend library</button>'
       +'</div></div></div>';
   }
 
@@ -526,7 +535,10 @@
       local.notice=result.message||"Remittance check complete.";
       local.loaded=false; await load(true);
     }catch(e){
-      local.error=e.message||String(e); renderNow();
+      local.notice="";
+      const failure=e.message||String(e);
+      local.loaded=false; await load(true);
+      local.error=failure; renderNow();
     }finally{ local.busy=false; }
   }
 
@@ -741,7 +753,7 @@
 ;(() => {
   const helpers=[
     ["./remittance-ask.js?v=1","remitAskDirectLoader"],
-    ["./remittance-live-refresh.js?v=1","remitLiveDirectLoader"],
+    ["./remittance-live-refresh.js?v=2","remitLiveDirectLoader"],
     ["./remittance-print-found.js?v=1","remitPrintDirectLoader"]
   ];
   for(const [src,key] of helpers){

@@ -294,7 +294,7 @@
   }
   function printableRemittances(){
     return (local.targets||[]).filter(t=>t.status==="found"&&t.matched_document_id).map(t=>({
-      documentId:t.matched_document_id,site:remittanceSite(t),supplier:t.supplier,bankDate:dateLabel(t.payment_date),amount:money(t.amount)
+      documentId:t.matched_document_id,site:remittanceSite(t),supplier:t.supplier,bankDate:dateLabel(t.payment_date),amount:money(t.amount),allocationNote:/^Cross-site payment/i.test(t.matched_rule||"")?t.matched_rule:""
     }));
   }
   function renderTargets(){
@@ -317,7 +317,7 @@
         ? '<div style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="btn-sm" data-remit-action="open-pdf" data-doc="'+esc(doc.id)+'">Open / Print PDF</button><button type="button" class="btn-sm approve" data-remit-action="clear-target" data-target="'+esc(t.id)+'">Printed & clear</button></div>'
         : t.status==="ignored"
           ? '<button type="button" class="btn-sm" data-remit-action="restore-target" data-target="'+esc(t.id)+'">Restore</button>'
-          : '<div style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="btn-sm" data-remit-action="search-target" data-target="'+esc(t.id)+'">Find</button>'+invoiceButton+'</div>';
+          : '<div style="display:flex;gap:6px;flex-wrap:wrap;">'+(t.status==="review"&&doc&&/^Cross-site payment/i.test(t.matched_rule||"")?'<button type="button" class="btn-sm" data-remit-action="open-pdf" data-doc="'+esc(doc.id)+'">View cross-site PDF</button><button type="button" class="btn-sm approve" data-remit-action="confirm-cross-site" data-target="'+esc(t.id)+'">Confirm match</button>':'')+'<button type="button" class="btn-sm" data-remit-action="search-target" data-target="'+esc(t.id)+'">Find</button>'+invoiceButton+'</div>';
       const evidence=t.matched_rule
         ? '<div style="font-size:10px;color:var(--muted-2);margin-top:4px;">'+esc(t.matched_rule)
           +(Number.isFinite(Number(t.matched_date_lag_days))?' · PDF '+Number(t.matched_date_lag_days)+' day'+(Number(t.matched_date_lag_days)===1?'':'s')+' before bank':'')
@@ -649,14 +649,32 @@
     setTimeout(()=>document.querySelector("[data-remit-filter='amount']")?.scrollIntoView({behavior:"smooth",block:"center"}),50);
   }
 
+  async function confirmCrossSite(id){
+    const t=targetById(id);
+    if(!t||t.status!=="review"||!t.matched_document_id||!/^Cross-site payment/i.test(t.matched_rule||""))return;
+    if(!window.confirm(t.matched_rule+"\n\nConfirm this remittance belongs to the payment on the bank list?"))return;
+    await rest("remittance_targets?id=eq."+encodeURIComponent(t.id)+"&status=eq.review&matched_document_id=eq."+encodeURIComponent(t.matched_document_id),{
+      method:"PATCH",headers:Object.assign(await authHeaders(),{"Prefer":"return=minimal"}),
+      body:{status:"found",matched_rule:t.matched_rule+" Confirmed by Tony.",updated_at:new Date().toISOString()}
+    });
+    local.loaded=false;await load(true);
+  }
   async function matchDoc(docId){
     const t=targetById(local.selectedTargetId);
     if(!t){ showToast("Choose a payment to match first.",true); return; }
+    const doc=docById(docId),bankSite=remittanceSite(t),pdfSite=String(doc?.site_hint||"");
+    const canonical=x=>String(x||"").toLowerCase().replace(/chester-le-street|chester le street/g,"chester");
+    let note="";
+    if(bankSite!=="Unassigned"&&pdfSite&&canonical(bankSite)!==canonical(pdfSite)){
+      note="Cross-site payment — bank list: "+bankSite+"; remittance garage: "+pdfSite+". Bank name/account not verified; confirm allocation with accounts.";
+      if(!window.confirm(note+"\n\nConfirm this remittance belongs to the bank payment?"))return;
+      note+=" Confirmed by Tony.";
+    }
     try{
       await rest("remittance_targets?id=eq."+encodeURIComponent(t.id),{
         method:"PATCH",
         headers:Object.assign(await authHeaders(),{"Prefer":"return=minimal"}),
-        body:{status:"found",matched_document_id:docId,updated_at:new Date().toISOString()}
+        body:{status:"found",matched_document_id:docId,...(note?{matched_rule:note}:{}),updated_at:new Date().toISOString()}
       });
       local.notice="Matched "+t.supplier+" "+money(t.amount)+" to the selected PDF.";
       local.selectedTargetId=null; local.loaded=false; await load(true);
@@ -723,6 +741,7 @@
         local.filter={date:"",amount:"",supplier:""}; local.selectedTargetId=null; return renderNow();
       }
       if(action==="search-target") return searchTarget(el.dataset.target);
+      if(action==="confirm-cross-site") return await confirmCrossSite(el.dataset.target);
       if(action==="match-doc") return await matchDoc(el.dataset.doc);
       if(action==="add-target") return await addTarget();
       if(action==="calculate-autowork"){ calculateAutoWork(); return renderNow(); }

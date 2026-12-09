@@ -820,7 +820,7 @@
   const helpers=[
     ["./remittance-ask.js?v=1","remitAskDirectLoader"],
     ["./remittance-live-refresh.js?v=2","remitLiveDirectLoader"],
-    ["./remittance-print-found.js?v=5","remitPrintDirectLoader"]
+    ["./remittance-print-found.js?v=6","remitPrintDirectLoader"]
   ];
   for(const [src,key] of helpers){
     if(document.querySelector('script[data-'+key+']')) continue;

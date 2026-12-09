@@ -110,16 +110,33 @@
     el.textContent=message||"";
   }
 
-  async function printFound(){
+  async function appendNote(merged,item){
+    const font=await merged.embedFont(window.PDFLib.StandardFonts.Helvetica);
+    const bold=await merged.embedFont(window.PDFLib.StandardFonts.HelveticaBold);
+    const safe=s=>String(s||"").replace(/[–—]/g,"-").replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[^\x20-\x7e£\n]/g," ");
+    let page,y;
+    function next(){
+      page=merged.addPage([595.28,841.89]);
+      page.drawText(item.status==="found"?"Reconciliation notes":"Unconfirmed payment - review notes",{x:42,y:787,size:17,font:bold});y=755;
+    }
+    function line(s){if(y<50)next();page.drawText(s,{x:42,y,size:11,font});y-=15;}
+    function wrap(s){for(const p of safe(s).split("\n")){let out="";for(const w of p.split(/\s+/)){for(let off=0;off<Math.max(1,w.length);off+=65){const part=w.slice(off,off+65),candidate=out?out+" "+part:part;if(out&&font.widthOfTextAtSize(candidate,11)>510){line(out);out=part;}else out=candidate;}}line(out);}}
+    next();wrap([item.site,item.supplier,item.bankDate,item.amount,String(item.status||"found").toUpperCase()].filter(Boolean).join(" | "));y-=12;
+    wrap(item.allocationNote||"No reconciliation note recorded.");
+    if(item.status!=="found")wrap("Not a confirmed remittance. Verify allocation before clearing.");
+    if(!item.documentId)wrap("No supporting remittance PDF is linked.");
+  }
+
+  async function printFound(targetId){
     if(busy) return;
     const card=findCard();
     if(!card) return;
     const selectedSite=window.NEASRemittances?.selectedSite?.()||"";
-    const data=window.NEASRemittances?.printableRemittances?.();
+    const data=window.NEASRemittances?.printableEvidence?.()||window.NEASRemittances?.printableRemittances?.();
     const seen=new Set();
-    const items=Array.isArray(data)?data.filter(x=>(!selectedSite||x.site===selectedSite)&&!seen.has(x.documentId)&&seen.add(x.documentId)):uniqueFound(card);
+    const items=Array.isArray(data)?data.filter(x=>(targetId?x.targetId===targetId:(!selectedSite||x.site===selectedSite))&&!seen.has(x.targetId||x.documentId)&&seen.add(x.targetId||x.documentId)):uniqueFound(card);
     if(!items.length){
-      if(typeof window.showToast==="function") window.showToast("There are no found remittances to print.");
+      if(typeof window.showToast==="function") window.showToast("There is no remittance evidence to print.");
       return;
     }
 
@@ -127,14 +144,14 @@
     if(printWindow){
       try{
         printWindow.document.title="Preparing "+(selectedSite||"all sites")+" remittance print pack";
-        printWindow.document.body.innerHTML="<p style='font-family:Arial,sans-serif;padding:24px'>Preparing "+items.length+" found remittance PDF"+(items.length===1?"":"s")+"…</p>";
+        printWindow.document.body.innerHTML="<p style='font-family:Arial,sans-serif;padding:24px'>Preparing "+items.length+" remittance evidence item"+(items.length===1?"":"s")+"…</p>";
       }catch(_e){}
     }
 
     busy=true;
     const button=card.querySelector("[data-remit-print-found]");
     if(button) button.disabled=true;
-    setStatus(card,"Preparing "+items.length+" found remittance PDF"+(items.length===1?"":"s")+"…");
+    setStatus(card,"Preparing "+items.length+" remittance evidence item"+(items.length===1?"":"s")+"…");
 
     try{
       await loadPdfLib();
@@ -145,28 +162,16 @@
         const item=items[i];
         setStatus(card,"Preparing print pack: "+(i+1)+" of "+items.length+" · "+item.supplier+" "+item.amount);
         try{
-          const result=await getPdfUrl(item.documentId);
-          const response=await fetch(result.url,{cache:"no-store"});
-          if(!response.ok) throw new Error("PDF download failed");
-          const bytes=await response.arrayBuffer();
-          const source=result.access_code?await protectedPdf(bytes,result.access_code):await window.PDFLib.PDFDocument.load(bytes);
-          const pages=await merged.copyPages(source,source.getPageIndices());
-          if(item.allocationNote){
-            const notePage=merged.addPage([595.28,841.89]);
-            const font=await merged.embedFont(window.PDFLib.StandardFonts.Helvetica);
-            const bold=await merged.embedFont(window.PDFLib.StandardFonts.HelveticaBold);
-            notePage.drawText("Cross-site payment - allocation note",{x:42,y:780,size:18,font:bold});
-            notePage.drawText(String(item.supplier)+" | "+String(item.bankDate)+" | "+String(item.amount),{x:42,y:748,size:12,font});
-            const safe=String(item.allocationNote).replace(/[–—]/g,"-").replace(/[^\x20-\x7e£]/g," ");
-            let line="",y=708;
-            for(const word of safe.split(/\s+/)){
-              const next=line?line+" "+word:word;
-              if(line&&font.widthOfTextAtSize(next,12)>510){notePage.drawText(line,{x:42,y,size:12,font});y-=20;line=word;}else line=next;
-            }
-            if(line)notePage.drawText(line,{x:42,y,size:12,font});
-            notePage.drawText("Original remittance follows.",{x:42,y:y-36,size:11,font:bold});
+          if(item.allocationNote||!item.documentId||item.status==="review") await appendNote(merged,item);
+          if(item.documentId){
+            const result=await getPdfUrl(item.documentId);
+            const response=await fetch(result.url,{cache:"no-store"});
+            if(!response.ok) throw new Error("PDF download failed");
+            const bytes=await response.arrayBuffer();
+            const source=result.access_code?await protectedPdf(bytes,result.access_code):await window.PDFLib.PDFDocument.load(bytes);
+            const pages=await merged.copyPages(source,source.getPageIndices());
+            pages.forEach(page=>merged.addPage(page));
           }
-          pages.forEach(page=>merged.addPage(page));
           added++;
         }catch(err){
           console.warn("Skipped remittance in print pack",item.documentId);
@@ -174,7 +179,7 @@
         }
       }
 
-      if(!added) throw new Error("None of the found PDFs could be prepared for printing.");
+      if(!merged.getPageCount()) throw new Error("No printable evidence could be prepared.");
 
       const bytes=await merged.save();
       const blob=new Blob([bytes],{type:"application/pdf"});
@@ -201,7 +206,7 @@
       setTimeout(()=>URL.revokeObjectURL(blobUrl),10*60*1000);
     }catch(err){
       if(printWindow) try{printWindow.close();}catch(_e){}
-      setStatus(card,err.message||"Could not prepare the found remittances for printing.");
+      setStatus(card,err.message||"Could not prepare remittance evidence for printing.");
       if(typeof window.showToast==="function") window.showToast(err.message||"Could not prepare print pack.",true);
     }finally{
       busy=false;
@@ -218,7 +223,7 @@
     if(!controls) return;
 
     const site=window.NEASRemittances?.selectedSite?.()||"";
-    const items=window.NEASRemittances?.printableRemittances?.()||[];
+    const items=window.NEASRemittances?.printableEvidence?.()||window.NEASRemittances?.printableRemittances?.()||[];
     const found=items.filter(x=>!site||x.site===site).length;
     if(!found) return;
 
@@ -226,11 +231,15 @@
     button.type="button";
     button.className="btn-sm approve";
     button.dataset.remitPrintFound="1";
-    button.textContent="Print found — "+(site||"all sites")+" ("+found+")";
-    button.addEventListener("click",printFound);
+    button.textContent="Print remittances & notes — "+(site||"all sites")+" ("+found+")";
+    button.addEventListener("click",()=>printFound());
     controls.prepend(button);
   }
 
+  document.addEventListener("click",event=>{
+    const button=event.target?.closest?.("[data-remit-print-note]");
+    if(button){event.preventDefault();printFound(button.dataset.remitPrintNote);}
+  });
   new MutationObserver(install).observe(document.documentElement,{childList:true,subtree:true});
   document.addEventListener("DOMContentLoaded",install);
   install();

@@ -155,6 +155,25 @@
     setStatus(card,"Preparing "+items.length+" remittance evidence item"+(items.length===1?"":"s")+"…");
 
     try{
+      if(!targetId&&selectedSite){
+        try{
+          setStatus(card,"Preparing "+selectedSite+" print pack on server…");
+          const response=await fetch(SUPABASE_URL+"/functions/v1/shiftboard-remittances",{
+            method:"POST",headers:await authHeaders(),body:JSON.stringify({action:"print_found_site",site:selectedSite}),cache:"no-store",signal:AbortSignal.timeout(60000)
+          });
+          const result=await response.json();
+          if(!response.ok||!result.url||result.added!==result.expected)throw new Error(result.error||"Server pack unavailable");
+          const link=document.createElement("a");
+          link.href=result.url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Open "+selectedSite+" print pack";
+          link.className="btn-sm approve";
+          setStatus(findCard()||card,"Print pack ready: "+result.added+" remittances · "+result.pages+" pages. ");
+          (findCard()||card).querySelector("[data-remit-print-status]")?.appendChild(link);
+          if(printWindow)printWindow.location.replace(result.url);
+          return;
+        }catch(err){
+          setStatus(card,"Server print unavailable; trying browser print…");
+        }
+      }
       await loadPdfLib();
       const merged=await window.PDFLib.PDFDocument.create();
       let added=0, skipped=0; const failed=[];
@@ -170,7 +189,7 @@
             const response=await fetch(result.url,{cache:"no-store"});
             if(!response.ok) throw new Error("PDF download failed");
             const bytes=await response.arrayBuffer();
-            const source=result.access_code?await protectedPdf(bytes,result.access_code):await window.PDFLib.PDFDocument.load(bytes);
+            let source;try{source=await window.PDFLib.PDFDocument.load(bytes);}catch(err){if(!result.access_code)throw err;source=await protectedPdf(bytes,result.access_code);}
             const pages=await merged.copyPages(source,source.getPageIndices());
             pages.forEach(page=>merged.addPage(page));
           }

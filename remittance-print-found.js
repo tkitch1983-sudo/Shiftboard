@@ -132,9 +132,10 @@
     const card=findCard();
     if(!card) return;
     const selectedSite=window.NEASRemittances?.selectedSite?.()||"";
-    const data=window.NEASRemittances?.printableEvidence?.()||window.NEASRemittances?.printableRemittances?.();
+    const api=window.NEASRemittances;
+    const data=targetId?api?.printableEvidence?.():api?.printableRemittances?.();
     const seen=new Set();
-    const items=Array.isArray(data)?data.filter(x=>(targetId?x.targetId===targetId:(!selectedSite||x.site===selectedSite))&&!seen.has(x.targetId||x.documentId)&&seen.add(x.targetId||x.documentId)):uniqueFound(card);
+    const items=Array.isArray(data)?data.filter(x=>targetId?x.targetId===targetId:(!selectedSite||x.site===selectedSite)&&!!x.documentId&&!seen.has(x.documentId)&&seen.add(x.documentId)):targetId?[]:uniqueFound(card);
     if(!items.length){
       if(typeof window.showToast==="function") window.showToast("There is no remittance evidence to print.");
       return;
@@ -162,7 +163,8 @@
         const item=items[i];
         setStatus(card,"Preparing print pack: "+(i+1)+" of "+items.length+" · "+item.supplier+" "+item.amount);
         try{
-          if(item.allocationNote||!item.documentId||item.status==="review") await appendNote(merged,item);
+          const includeNote=targetId?!!(item.allocationNote||!item.documentId||item.status==="review"):/^Cross-site payment/i.test(item.allocationNote||"");
+          if(includeNote) await appendNote(merged,item);
           if(item.documentId){
             const result=await getPdfUrl(item.documentId);
             const response=await fetch(result.url,{cache:"no-store"});
@@ -223,15 +225,15 @@
     if(!controls) return;
 
     const site=window.NEASRemittances?.selectedSite?.()||"";
-    const items=window.NEASRemittances?.printableEvidence?.()||window.NEASRemittances?.printableRemittances?.()||[];
-    const found=items.filter(x=>!site||x.site===site).length;
+    const items=window.NEASRemittances?.printableRemittances?.()||[];
+    const found=new Set(items.filter(x=>(!site||x.site===site)&&x.documentId).map(x=>x.documentId)).size;
     if(!found) return;
 
     const button=document.createElement("button");
     button.type="button";
     button.className="btn-sm approve";
     button.dataset.remitPrintFound="1";
-    button.textContent="Print remittances & notes — "+(site||"all sites")+" ("+found+")";
+    button.textContent="Print remittances — "+(site||"all sites")+" ("+found+")";
     button.addEventListener("click",()=>printFound());
     controls.prepend(button);
   }

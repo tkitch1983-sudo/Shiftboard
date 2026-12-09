@@ -1105,6 +1105,17 @@ function timesheetEmployeeCompare(siteId,a,b){
   return ak.localeCompare(bk);
 }
 
+/* Timesheet-only display priority; the existing bonus comparator is unchanged. */
+function timesheetDisplayEmployeeCompare(site,a,b){
+  const name=String(site.name||'').trim().toLowerCase();
+  const preferred=name==='lido'?['T MOODY']:name==='middlesbrough'?['T HOPE','L DUNN']:[];
+  const rank=emp=>{
+    const i=preferred.indexOf(String(emp&&emp.name||'').trim().toUpperCase());
+    return i===-1?preferred.length:i;
+  };
+  return rank(a)-rank(b)||timesheetEmployeeCompare(site.id,a,b);
+}
+
 /* Payroll is recorded in quarter-hours. Keep every calculated or manually
    entered timesheet figure on a 0.25-hour boundary and display it with two
    decimal places (for example 7.50, 7.75 or 8.00). */
@@ -1145,7 +1156,7 @@ function timesheetRowsForWeek(weekIso){
     // Same rule as the on-screen sheet: a site's own staff, all their hours.
     state.config.employees
       .filter(e=>e.siteId===site.id)
-      .sort((a,b)=>timesheetEmployeeCompare(site.id,a,b)).forEach(emp=>{
+      .sort((a,b)=>timesheetDisplayEmployeeCompare(site,a,b)).forEach(emp=>{
       const empData = shiftsMap[emp.id] || {shifts:[]};
       const isVisitor = false;
       const holDates = approvedDatesForEmployee(emp.id);
@@ -5751,7 +5762,7 @@ function renderAdminTimesheets(){
     // spends a day at another site still belongs on this sheet.
     const emps = state.config.employees
       .filter(e=>e.siteId===site.id && e.active!==false)
-      .sort((a,b)=>timesheetEmployeeCompare(site.id,a,b));
+      .sort((a,b)=>timesheetDisplayEmployeeCompare(site,a,b));
 
     const rows = emps.map(emp=>{
       const empData = shiftsMap[emp.id] || {shifts:[], openShift:null};

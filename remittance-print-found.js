@@ -151,6 +151,21 @@
           const bytes=await response.arrayBuffer();
           const source=result.access_code?await protectedPdf(bytes,result.access_code):await window.PDFLib.PDFDocument.load(bytes);
           const pages=await merged.copyPages(source,source.getPageIndices());
+          if(item.allocationNote){
+            const notePage=merged.addPage([595.28,841.89]);
+            const font=await merged.embedFont(window.PDFLib.StandardFonts.Helvetica);
+            const bold=await merged.embedFont(window.PDFLib.StandardFonts.HelveticaBold);
+            notePage.drawText("Cross-site payment - allocation note",{x:42,y:780,size:18,font:bold});
+            notePage.drawText(String(item.supplier)+" | "+String(item.bankDate)+" | "+String(item.amount),{x:42,y:748,size:12,font});
+            const safe=String(item.allocationNote).replace(/[–—]/g,"-").replace(/[^\x20-\x7e£]/g," ");
+            let line="",y=708;
+            for(const word of safe.split(/\s+/)){
+              const next=line?line+" "+word:word;
+              if(line&&font.widthOfTextAtSize(next,12)>510){notePage.drawText(line,{x:42,y,size:12,font});y-=20;line=word;}else line=next;
+            }
+            if(line)notePage.drawText(line,{x:42,y,size:12,font});
+            notePage.drawText("Original remittance follows.",{x:42,y:y-36,size:11,font:bold});
+          }
           pages.forEach(page=>merged.addPage(page));
           added++;
         }catch(err){

@@ -292,10 +292,15 @@
     const names={"chester":"Chester","chester-le-street":"Chester","fairfield":"Fairfield","gateshead":"Gateshead","hartlepool":"Hartlepool","middlesbrough":"Middlesbrough","boro":"Middlesbrough","peterlee":"Peterlee","seaham":"Seaham","lido":"Lido"};
     return names[subject]||"Unassigned";
   }
+  function evidenceItem(t){
+    const candidate=t.possible_invoice_number?["Possible invoice: "+t.possible_invoice_number,t.possible_invoice_site,t.possible_job_number?"Job "+t.possible_job_number:"",t.possible_invoice_date,t.possible_invoice_amount!=null?money(t.possible_invoice_amount):"",t.possible_invoice_account,t.possible_invoice_confidence].filter(Boolean).join(" | "):"";
+    return {targetId:t.id,documentId:t.matched_document_id,site:remittanceSite(t),supplier:t.supplier,bankDate:dateLabel(t.payment_date),amount:money(t.amount),status:t.status,allocationNote:[t.matched_rule,candidate,t.possible_invoice_reason].filter(Boolean).join("\n")};
+  }
   function printableRemittances(){
-    return (local.targets||[]).filter(t=>t.status==="found"&&t.matched_document_id).map(t=>({
-      documentId:t.matched_document_id,site:remittanceSite(t),supplier:t.supplier,bankDate:dateLabel(t.payment_date),amount:money(t.amount),allocationNote:/^Cross-site payment/i.test(t.matched_rule||"")?t.matched_rule:""
-    }));
+    return (local.targets||[]).filter(t=>t.status==="found"&&t.matched_document_id).map(evidenceItem);
+  }
+  function printableEvidence(){
+    return (local.targets||[]).filter(t=>(t.status!=="ignored"||local.showCleared)&&(t.matched_document_id||t.matched_rule||t.possible_invoice_number||t.possible_invoice_reason)).map(evidenceItem);
   }
   function renderTargets(){
     const clearedCount=(local.targets||[]).filter(t=>t.status==="ignored").length;
@@ -341,7 +346,7 @@
           +'</div>'
         : '';
       return '<tr><td>'+status+'</td><td><b>'+esc(t.supplier)+'</b><div style="font-size:10px;color:var(--muted-2);">'+esc(t.source_text||t.source_subject||"Manual")+'</div>'+evidence+possibleInvoice+'</td>'
-        +'<td class="mono">'+dateLabel(t.payment_date)+'</td><td class="mono"><b>'+money(t.amount)+'</b></td><td>'+action+'</td></tr>';
+        +'<td class="mono">'+dateLabel(t.payment_date)+'</td><td class="mono"><b>'+money(t.amount)+'</b></td><td>'+action+((t.matched_rule||t.possible_invoice_number||t.possible_invoice_reason||t.matched_document_id)?'<button type="button" class="btn-sm" data-remit-print-note="'+esc(t.id)+'">Print evidence &amp; notes</button>':'')+'</td></tr>';
     }).join("");
     return '<div class="card">'
       +'<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px;">'
@@ -804,6 +809,7 @@
   window.NEASRemittances = {
     render: renderPanel,
     printableRemittances,
+    printableEvidence,
     selectedSite:()=>local.siteFilter,
     refresh,
     load: ()=>load(true)
@@ -814,7 +820,7 @@
   const helpers=[
     ["./remittance-ask.js?v=1","remitAskDirectLoader"],
     ["./remittance-live-refresh.js?v=2","remitLiveDirectLoader"],
-    ["./remittance-print-found.js?v=3","remitPrintDirectLoader"]
+    ["./remittance-print-found.js?v=4","remitPrintDirectLoader"]
   ];
   for(const [src,key] of helpers){
     if(document.querySelector('script[data-'+key+']')) continue;

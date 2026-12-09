@@ -1,4 +1,4 @@
-const CACHE='neas-shift-board-shell-v159';
+const CACHE='neas-shift-board-shell-v160';
 const INJECT=[
   ['director-email-prompt.js','1'],
   ['config-recovery.js','1'],

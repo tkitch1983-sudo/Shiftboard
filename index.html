@@ -5008,7 +5008,7 @@ function renderAdminRegister(){
   }).length;
   const onHolidayCount = scopeActive.filter(e=>approvedDatesForEmployee(e.id).has(todayStr)).length;
 
-  const ABS_LABELS = { sick:'Sick', authorised:'Authorised absence', unauthorised:'Unauthorised absence', paternity:'Paternity Leave' };
+  const ABS_LABELS = { sick:'Sick', authorised:'Authorised absence', unauthorised:'Unauthorised absence', paternity:'Paternity Leave', holidays:'Holidays', overtime:'Overtime', unpaid:'Unpaid', training:'Training', other:'Other' };
   const renderRegisterRow = (emp)=>{
     try{
     const status = isOnSiteNow(emp.id) ? 'in' : 'out';
@@ -5811,10 +5811,15 @@ function renderAdminTimesheets(){
           const isFuture = dateStr > iso(new Date());
           const absBox = (isFuture || (dayHours>0 && !absType)) ? '' : `<select class="abs-select ${absType?'abs-'+absType:''}" data-abs-emp="${emp.id}" data-abs-date="${dateStr}" ${weekLocked?'disabled':''} style="margin-top:3px;">
             <option value="">–</option>
-            <option value="sick" ${absType==='sick'?'selected':''}>Sick</option>
-            <option value="authorised" ${absType==='authorised'?'selected':''}>Authorised</option>
-             <option value="paternity" ${absType==='paternity'?'selected':''}>Paternity Leave</option>
-            <option value="unauthorised" ${absType==='unauthorised'?'selected':''}>Unauth.</option>
+            <option value="holidays" ${absType==='holidays'?'selected':''}>Holidays</option>
+            <option value="sick" ${absType==='sick'?'selected':''}>Sickness</option>
+            <option value="overtime" ${absType==='overtime'?'selected':''}>Overtime</option>
+            <option value="unpaid" ${absType==='unpaid'?'selected':''}>Unpaid</option>
+            <option value="training" ${absType==='training'?'selected':''}>Training</option>
+            <option value="other" ${absType==='other'?'selected':''}>Other</option>
+            ${absType==='authorised'?'<option value="authorised" selected>Authorised</option>': ''}
+            ${absType==='paternity'?'<option value="paternity" selected>Paternity Leave</option>': ''}
+            ${absType==='unauthorised'?'<option value="unauthorised" selected>Unauth.</option>': ''}
           </select>`;
           content = hrsBox + absBox;
         }

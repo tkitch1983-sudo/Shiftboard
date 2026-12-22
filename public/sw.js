@@ -1,4 +1,4 @@
-const CACHE='neas-shift-board-shell-v104';
+const CACHE='neas-shift-board-shell-v105';
 const INJECT=[
   ['config-recovery.js','1'],
   ['pins-tab.js','2'],

@@ -901,13 +901,14 @@ const ADMIN_TAB_OPTIONS=[
   ['mot','MOT Logs','Reports'],['stock','Stock Value','Reports'],['jobs','Jobs & Margins','Reports'],['checkstatus','Checklist Status','Reports'],['audit','Audit','Reports'],
   ['cameras','Cameras','System'],['autoworkcreds','Autowork Logins','System'],['locations','Branch Locations','System'],['sites','Sites','System'],['settings','Settings / My account','System']
 ];
-const SITE_UNAVAILABLE_TABS=new Set(['bonus','bonuslevels','mot','stock','analysis','salesvs','passwords','managers','sites','bankholidays','audit']);
+const SITE_UNAVAILABLE_TABS=new Set(['bonus','bonuslevels','mot','stock','analysis','salesvs','passwords','managers','sites','bankholidays','audit','christmasholidays']);
 const SITE_BASE_TABS=new Set(['register','sickness','bradford','requests','calendar','timesheets','contacts','clocklog','locations','settings']);
 
 function defaultTabAccessFor(role,siteId,email,tab){
   email=String(email||'').trim().toLowerCase();
   if(email==='tony@neautoservices.com') return true;
   if(tab==='settings') return true;
+  if(tab==='christmasholidays') return false; // Explicit upper-management grant only.
   if(tab==='payrates') return email==='jack@neautoservices.com';
   if(tab==='bonus') return email==='jack@neautoservices.com';
   if(['mot','stock','analysis','salesvs'].includes(tab)) return false;
@@ -934,6 +935,12 @@ function isPayRateLogin(){
   const email=String(_session?.email||'').trim().toLowerCase();
   return email==='tony@neautoservices.com' || email==='jack@neautoservices.com';
 }
+function canAccessChristmasHolidays(){
+  if(isTonyLogin()) return true;
+  if(state.admin.role!=='super'||_session?.role!=='super') return false;
+  const email=String(_session.email||'').trim().toLowerCase();
+  return !!email&&(state.portalPermissions||[]).some(p=>p.tab_key==='christmasholidays'&&p.allowed===true&&String(p.email||'').trim().toLowerCase()===email);
+}
 function canAccessAdminTab(tab){
   // The upper-management menu and link list must never be granted to site managers
   // through the generic portal_tab_permissions overrides.
@@ -941,7 +948,7 @@ function canAccessAdminTab(tab){
   if(tab==='checkstatus') return state.admin.role==='super';
   if(tab==='bonuslevels') return isTonyLogin();
   if(tab==='tonydashboard'||tab==='autoworkcreds'||tab==='remittances') return isTonyLogin();
-  if(tab==='christmasholidays') return isTonyLogin();
+  if(tab==='christmasholidays') return canAccessChristmasHolidays();
   if(tab==='holidayallowance') return state.admin.role==='super';
   if(tab==='boardroom') return isBoardroomLogin();
   if(tab==='targetsetup'||tab==='fullreport'||tab==='cameras') return isTonyLogin();
@@ -6175,7 +6182,7 @@ function christmasHolidayRows(year){
   });
 }
 function renderAdminChristmasHolidays(){
-  if(!isTonyLogin()) return '<h2>Christmas Holidays</h2><div class="card">Tony only.</div>';
+  if(!canAccessChristmasHolidays()) return '<h2>Christmas Holidays</h2><div class="card">You do not have access to this report.</div>';
   const year=String(new Date().getFullYear());
   const selected=isFillingStationSite(state.admin.christmasSite)?'all':(state.admin.christmasSite||'all');
   const rows=christmasHolidayRows(year).filter(r=>selected==='all'||r.emp.siteId===selected)
@@ -6194,13 +6201,13 @@ function renderAdminChristmasHolidays(){
 document.addEventListener('click',function(event){
   const site=event.target.closest('[data-christmas-site]');
   const print=event.target.closest('[data-christmas-print]');
-  if((!site&&!print)||state.view!=='admin'||!isTonyLogin()) return;
+  if((!site&&!print)||state.view!=='admin'||!canAccessChristmasHolidays()) return;
   if(site){state.admin.christmasSite=site.dataset.christmasSite;render();}
   if(print) printSelectedReport('#christmas-holiday-output','Christmas Holidays','landscape');
 });
 document.addEventListener('change',function(event){
   const input=event.target.closest('[data-christmas-hours]');
-  if(!input||state.view!=='admin'||!isTonyLogin()) return;
+  if(!input||state.view!=='admin'||!canAccessChristmasHolidays()) return;
   if(!input.checkValidity()){input.reportValidity();return;}
   state.admin.christmasHours=state.admin.christmasHours||{};
   state.admin.christmasHours[input.dataset.christmasHours]=input.value;

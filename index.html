@@ -354,6 +354,7 @@
   .hrs-input.hrs-estimated{background:#e8e0ff;border-color:#6b4fc9;border-style:dashed;}
   .hrs-input:focus{outline:1px solid #000;}
   .att-table,.att-sheet{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  .abs-select.abs-bankholiday{color:#174f86;background:#d7ebff;border-color:#9cc9ef;font-weight:700;}
   .abs-select.abs-sick{color:#a15c00;}
   .abs-select.abs-authorised{color:#1a5da1;}
   .abs-select.abs-paternity{color:#6f42a3;}
@@ -1146,6 +1147,44 @@ function formatTimesheetHours(value, emp, siteId){
   return normaliseTimesheetHours(value, emp, siteId).toFixed(2);
 }
 
+/* Bank holiday payroll defaults apply from the Christmas 2026 timesheets.
+   Keep earlier, signed-off timesheets unchanged. Explicit manual selections
+   and saved zero-hour overrides are independent of annual holiday requests. */
+const TIMESHEET_BHOL_FROM = '2026-12-21';
+function isTimesheetCalendarBHOL(dateStr){
+  // The published defaults also cover older saved configs that omit a date.
+  return dateStr>=TIMESHEET_BHOL_FROM && (isBankHoliday(dateStr)||DEFAULT_CONFIG().bankHolidays.includes(dateStr));
+}
+function timesheetBankHolidayHours(emp,dateStr){
+  const siteId=emp.siteId;
+  const dow=fromIso(dateStr).getDay();
+  // Hourly/variable shifts have no individual day roster in Shiftboard.
+  // Do not pay the site's full opening hours as if they were a staff shift.
+  if((isHourly(emp)||isSevenDaySite(siteId)||isFillingStationSite(siteId)) &&
+      (!(emp.customStart&&emp.customEnd)||dow===0||dow===6)) return 0;
+  const start=hhmmToMinutes(scheduledStartForDow(dow,siteId,emp));
+  const end=hhmmToMinutes(scheduledEndForDow(dow,siteId,emp));
+  if(start===null||end===null||!Number.isFinite(start)||!Number.isFinite(end)) return 0;
+  let hours=Math.max(0,(end-start)/60);
+  if(hours>4.5 && (isPeterleeFillingStationSite(siteId) ||
+      (dow>=1&&dow<=5&&!hasPaidDinner(emp,siteId)&&!isFillingStationSite(siteId)))) hours-=0.5;
+  return normaliseTimesheetHours(hours,emp,siteId);
+}
+function timesheetPayrollDay(emp,dateStr,dayShifts,openShift,empExtras,isHol){
+  const siteId=emp.siteId;
+  const status=absenceFor(emp.id,dateStr,true);
+  const abs=status&&status.type!=='notbankholiday'?status:null;
+  const hasWorked=dayShifts.length>0 || (openShift&&openShift.date===dateStr);
+  const calendarBH=isTimesheetCalendarBHOL(dateStr);
+  const isBHOL=!isHol && (status ? status.type==='bankholiday' : calendarBH&&!hasWorked);
+  const raw=(empExtras.hoursOverride||{})[dateStr];
+  const hasOverride=raw!==undefined&&raw!==null&&String(raw).trim()!=='';
+  const computed=paidHoursForDay(dayShifts,dateStr,siteId,emp);
+  const hours=hasOverride ? normaliseTimesheetHours(Number(raw)||0,emp,siteId) :
+    (isBHOL&&!hasWorked ? timesheetBankHolidayHours(emp,dateStr) : computed);
+  return {hours,hasOverride,isBHOL,abs,calendarBH,hasWorked};
+}
+
 /* Computes the same figures the Timesheets tab displays, for one week, so
    they can be exported to CSV before the underlying clock events are cleared.
    Mirrors the on-screen logic: clamping, lunch deduction, holiday marking,
@@ -1168,7 +1207,6 @@ function timesheetRowsForWeek(weekIso){
       const isVisitor = false;
       const holDates = approvedDatesForEmployee(emp.id);
       const empExtras = (extras.employees||{})[emp.id] || {};
-      const hoursOverride = empExtras.hoursOverride || {};
       let weekTotal = 0, satHours = 0, holCount = 0, anyActivity = false;
       const dayVals = days.map((d,i)=>{
         const dateStr = iso(d);
@@ -1177,14 +1215,12 @@ function timesheetRowsForWeek(weekIso){
         const pendingHol = !isHol && !isVisitor ? pendingHolidayFor(emp.id,dateStr) : null;
         const holAmt = isHol ? (holDates.get(dateStr)||1) : 0;
         const dayShifts = empData.shifts.filter(s=>s.date===dateStr).sort((a,b)=>a.inTs-b.inTs);
-        const computed = paidHoursForDay(dayShifts,dateStr,site.id,emp);
-        const hasOverride = !isVisitor && hoursOverride[dateStr]!==undefined && hoursOverride[dateStr]!=='';
-        const hours = hasOverride ? normaliseTimesheetHours(parseFloat(hoursOverride[dateStr])||0,emp,site.id) : computed;
+        const {hours,hasOverride,isBHOL,abs} = timesheetPayrollDay(emp,dateStr,dayShifts,empData.openShift,empExtras,isHol);
         if(isHol) holCount += holAmt;
-        if(!sevenDay && i===5) satHours += hours; else weekTotal += hours;
-        const abs = absenceFor(emp.id, dateStr);
-        if(isHol) { anyActivity = true; const holText=isHourly(emp) ? formatTimesheetHours(holAmt,emp,site.id)+'h Hol' : (holAmt===0.5 ? 'Half Hol' : 'Hol'); return hours>0 ? formatTimesheetHours(hours,emp,site.id)+' worked + '+holText : holText; }
-        if(hours>0){ anyActivity = true; return formatTimesheetHours(hours,emp,site.id) + (pendingHol ? ' ⏳' : '') + (dayShifts.some(s=>s.autoClosed) && !hasOverride ? ' (est)' : '') + (hasOverride ? ' (edited)' : ''); }
+        if(!sevenDay && i===5 && !isBHOL) satHours += hours; else weekTotal += hours;
+        if(isBHOL){ anyActivity=true; return 'BHOL '+formatTimesheetHours(hours,emp,site.id); }
+        if(isHol) { anyActivity = true; const holText=isHourly(emp) ? formatTimesheetHours(holAmt,emp,site.id)+'h Hol' : (holAmt===0.5 ? 'Half Hol' : 'Hol'); return (hours>0||hasOverride) ? formatTimesheetHours(hours,emp,site.id)+' worked + '+holText : holText; }
+        if(hours>0||hasOverride){ anyActivity = true; return formatTimesheetHours(hours,emp,site.id) + (pendingHol ? ' ⏳' : '') + (dayShifts.some(s=>s.autoClosed) && !hasOverride ? ' (est)' : '') + (hasOverride ? ' (edited)' : '') + (abs&&hours===0?' + '+(abs.type==='paternity'?'Paternity Leave':abs.type):''); }
         if(pendingHol){ anyActivity = true; return '⏳ Pending'; }
         if(abs){ anyActivity = true; return abs.type==='paternity' ? 'Paternity Leave' : abs.type; }
         return '';
@@ -1192,6 +1228,7 @@ function timesheetRowsForWeek(weekIso){
       if(!anyActivity) return; // skip people with nothing that week
       out.push({
         week: weekIso,
+        employeeId: emp.id,
         site: site.name,
         name: emp.name + (isVisitor ? ' (visiting)' : ''),
         days: dayVals,
@@ -1296,11 +1333,11 @@ function requireTimesheetUnlocked(weekIso){
   return true;
 }
 
-function absenceFor(employeeId, dateStr){
-  return (Array.isArray(state.absences)?state.absences:[]).find(a=>a && a.employeeId===employeeId && a.date===dateStr);
+function absenceFor(employeeId, dateStr, includeTimesheetStatus=false){
+  return (Array.isArray(state.absences)?state.absences:[]).find(a=>a && a.employeeId===employeeId && a.date===dateStr && (includeTimesheetStatus || a.type!=='notbankholiday'));
 }
 async function setAbsence(employeeId, dateStr, type){
-  const existing = absenceFor(employeeId, dateStr);
+  const existing = absenceFor(employeeId, dateStr, true);
   if(!type){
     if(existing) state.absences = state.absences.filter(a=>a!==existing);
   } else if(existing){
@@ -5013,7 +5050,7 @@ function renderAdminRegister(){
   }).length;
   const onHolidayCount = scopeActive.filter(e=>approvedDatesForEmployee(e.id).has(todayStr)).length;
 
-  const ABS_LABELS = { sick:'Sick', authorised:'Authorised absence', unauthorised:'Unauthorised absence', paternity:'Paternity Leave', holidays:'Holidays', overtime:'Overtime', unpaid:'Unpaid', training:'Training', other:'Other' };
+  const ABS_LABELS = { bankholiday:'Bank holiday', sick:'Sick', authorised:'Authorised absence', unauthorised:'Unauthorised absence', paternity:'Paternity Leave', holidays:'Holidays', overtime:'Overtime', unpaid:'Unpaid', training:'Training', other:'Other' };
   const renderRegisterRow = (emp)=>{
     try{
     const status = isOnSiteNow(emp.id) ? 'in' : 'out';
@@ -5774,7 +5811,6 @@ function renderAdminTimesheets(){
       const isVisitor = false;
       const holDates = approvedDatesForEmployee(emp.id);
       const empExtras = extras.employees[emp.id] || {};
-      const hoursOverride = empExtras.hoursOverride || {};
       let weekTotal = 0, satHours = 0, holCount = 0;
       const dayCells = days.map((d,i)=>{
         const dateStr = iso(d);
@@ -5790,33 +5826,31 @@ function renderAdminTimesheets(){
           .filter(sid=>sid && sid!==site.id);
         const hasAutoClosed = dayShifts.some(s=>s.autoClosed);
         const dow = d.getDay();
-        const computedHours = paidHoursForDay(dayShifts,dateStr,site.id,emp);
-        const hasOverride = !isVisitor && hoursOverride[dateStr]!==undefined && hoursOverride[dateStr]!=='';
-        const dayHours = hasOverride ? normaliseTimesheetHours(parseFloat(hoursOverride[dateStr])||0,emp,site.id) : computedHours;
+        const {hours:dayHours,hasOverride,isBHOL,abs,calendarBH} = timesheetPayrollDay(emp,dateStr,dayShifts,empData.openShift,empExtras,isHol);
         if(isHol) holCount += holAmt;
-        if(!sevenDay && i===5) satHours += dayHours; // Sat = overtime, standard sites only
+        if(!sevenDay && i===5 && !isBHOL) satHours += dayHours; // Sat = overtime, standard sites only
         else weekTotal += dayHours; // everything else counts (all 7 days for seven-day sites)
         let content;
         if(isHol){
           const holLabel = `<span class="att-hol">Holiday ${isHourly(emp)?formatTimesheetHours(holAmt,emp,site.id)+'h':(holAmt===0.5?'½ day':'day')}</span>`;
-          const workedBox = `<div class="att-worked" style="margin-bottom:3px;">Worked <input type="text" inputmode="decimal" class="hrs-input${hasOverride?' hrs-overridden':''}${(hasAutoClosed && !hasOverride)?' hrs-estimated':''}" data-hrs-emp="${emp.id}" data-hrs-date="${dateStr}" value="${dayHours>0?formatTimesheetHours(dayHours,emp,site.id):''}" placeholder="–" ${weekLocked?'disabled':''} style="width:48px;padding:0;border:0;background:transparent;font-weight:700;"></div>`;
+          const workedBox = `<div class="att-worked" style="margin-bottom:3px;">Worked <input type="text" inputmode="decimal" class="hrs-input${hasOverride?' hrs-overridden':''}${(hasAutoClosed && !hasOverride)?' hrs-estimated':''}" data-hrs-emp="${emp.id}" data-hrs-date="${dateStr}" value="${(dayHours>0||hasOverride||isBHOL)?formatTimesheetHours(dayHours,emp,site.id):''}" placeholder="–" ${weekLocked?'disabled':''} style="width:48px;padding:0;border:0;background:transparent;font-weight:700;"></div>`;
           content = workedBox + holLabel;
         }
-        else if(dow===0 && !sevenDay && dayHours===0){
+        else if(dow===0 && !sevenDay && dayHours===0 && !hasOverride && !isBHOL && !calendarBH){
           content = `<span style="color:#999;font-style:italic;">Closed</span>`;
         }
-        else if(dow!==0 || sevenDay){
+        else {
           // Every working day takes typed hours, whether or not anyone clocked
           // in — otherwise past days could never be filled in by hand.
-          const hrsBox = `<input type="text" inputmode="decimal" class="hrs-input${hasOverride?' hrs-overridden':''}${(hasAutoClosed && !hasOverride)?' hrs-estimated':''}" data-hrs-emp="${emp.id}" data-hrs-date="${dateStr}" value="${dayHours>0?formatTimesheetHours(dayHours,emp,site.id):''}" placeholder="–" ${weekLocked?'disabled':''}>`;
+          const hrsBox = `<input type="text" inputmode="decimal" class="hrs-input${hasOverride?' hrs-overridden':''}${(hasAutoClosed && !hasOverride)?' hrs-estimated':''}" data-hrs-emp="${emp.id}" data-hrs-date="${dateStr}" value="${(dayHours>0||hasOverride||isBHOL)?formatTimesheetHours(dayHours,emp,site.id):''}" placeholder="–" ${weekLocked?'disabled':''}>`;
           // The absence dropdown sits underneath, but only when no hours are
           // recorded — you can't be both working and absent the same day.
-          const abs = absenceFor(emp.id, dateStr);
-          const absType = abs ? abs.type : '';
+          const absType = isBHOL ? 'bankholiday' : (abs ? abs.type : '');
           const isFuture = dateStr > iso(new Date());
-          const absBox = (isFuture || (dayHours>0 && !absType)) ? '' : `<select class="abs-select ${absType?'abs-'+absType:''}" data-abs-emp="${emp.id}" data-abs-date="${dateStr}" ${weekLocked?'disabled':''} style="margin-top:3px;">
+          const absBox = (!isBHOL&&!calendarBH&&(isFuture || (dayHours>0 && !absType))) ? '' : `<select class="abs-select ${absType?'abs-'+absType:''}" data-abs-emp="${emp.id}" data-abs-date="${dateStr}" ${weekLocked?'disabled':''} style="margin-top:3px;">
             <option value="">–</option>
             <option value="holidays" ${absType==='holidays'?'selected':''}>Holidays</option>
+            <option value="bankholiday" ${isBHOL?'selected':''}>${isBHOL?'BHOL':'Bank Holiday (BHOL)'}</option>
             <option value="sick" ${absType==='sick'?'selected':''}>Sickness</option>
             <option value="overtime" ${absType==='overtime'?'selected':''}>Overtime</option>
             <option value="unpaid" ${absType==='unpaid'?'selected':''}>Unpaid</option>
@@ -5828,7 +5862,6 @@ function renderAdminTimesheets(){
           </select>`;
           content = hrsBox + absBox;
         }
-        else content = '';
         const pendingMark = pendingHol ? `<span class="att-pending-hol" title="Holiday requested — awaiting approval">⏳</span>` : '';
         const awayNote = awayAt.length ? 'Worked at ' + [...new Set(awayAt.map(siteName))].join(', ') + ' this day. ' : '';
         const awayMark = awayAt.length ? `<span title="Worked at ${[...new Set(awayAt.map(siteName))].join(', ')}" style="color:#6b4fc9;font-size:9px;vertical-align:super;">△</span>` : '';
@@ -5844,7 +5877,7 @@ function renderAdminTimesheets(){
       return `<tr>
         <td class="att-name">${emp.name}${isVisitor?` <span style="font-weight:400;font-style:italic;color:#666;">(visiting)</span>`:''}</td>
         ${dayCells}
-        <td><b>${weekTotal>0?formatTimesheetHours(weekTotal,emp,site.id):''}</b></td>
+        <td><b data-ts-paid-total>${weekTotal>0?formatTimesheetHours(weekTotal,emp,site.id):''}</b></td>
         <td><input type="text" inputmode="decimal" data-ts-field="overtime" data-ts-emp="${emp.id}" value="${overtimeVal}" ${weekLocked?'disabled':''}></td>
         <td><input type="text" data-ts-field="hols" data-ts-emp="${emp.id}" value="${holsVal}" ${weekLocked?'disabled':''}></td>
         <td><input type="text" data-ts-field="sick" data-ts-emp="${emp.id}" value="${sickVal}" ${weekLocked?'disabled':''}></td>
@@ -5874,13 +5907,13 @@ function renderAdminTimesheets(){
           <textarea data-ts-note-site="${site.id}" ${weekLocked?'disabled':''}>${noteVal}</textarea>
         </td>
       </tr></table>
-      <div class="att-footnote">ON A DAILY BASIS ENTER: HOLIDAYS, SICKNESS, OVERTIME, UNPAID, TRAINING ETC.</div>
+      <div class="att-footnote">ON A DAILY BASIS ENTER: HOLIDAYS, BHOL (BANK HOLIDAY), SICKNESS, OVERTIME, UNPAID, TRAINING ETC.</div>
     </div>`;
   });
 
   return `
   <h2>Timesheets</h2>
-  <div class="head-sub">Matches your attendance sheet. Workshop first clock-ins from 08:31 round forward to the next quarter-hour, and clock-outs after the scheduled finish (normally 17:30) fall back to that finish. Filling-station clock-ins round to the closest quarter-hour and clock-outs to the closest 5 minutes, even when a genuine clock-out is after the configured public closing time; the final daily total then rounds to the nearest quarter-hour. All calculated hours show two decimal places. Everyone appears on their own site's sheet, including days spent at another site — those are marked △. Workshop weekdays have a 30-min unpaid dinner break. Peterlee petrol/convenience shifts over 4.50 hours also have a 30-min dinner break; other filling-station shifts do not. Any actual clocked break counts toward the 30 minutes. Completed weeks lock automatically at 12:00 on the following Monday. ${weekLocked?'<b>This week is LOCKED and cannot be edited.</b>':''}<br><span style="display:inline-block;background:#ffd875;border:1px solid #c98a00;padding:0 5px;border-radius:2px;color:#000;">Amber</span> = manually corrected. <span style="display:inline-block;background:#e8e0ff;border:1px dashed #6b4fc9;padding:0 5px;border-radius:2px;color:#000;">Purple</span> = never clocked out and was automatically closed at the applicable site cut-off — check and correct it here if wrong. <span class="att-pending-hol">⏳</span> = holiday requested and awaiting approval. Hover any cell for the actual times.</div>
+  <div class="head-sub">Matches your attendance sheet. Workshop first clock-ins from 08:31 round forward to the next quarter-hour, and clock-outs after the scheduled finish (normally 17:30) fall back to that finish. Filling-station clock-ins round to the closest quarter-hour and clock-outs to the closest 5 minutes, even when a genuine clock-out is after the configured public closing time; the final daily total then rounds to the nearest quarter-hour. All calculated hours show two decimal places. BHOL credits normal scheduled paid hours on bank holidays with no recorded work, from 21 December 2026. Variable-shift staff without a defined weekday pattern need manually entered hours. BHOL does not deduct annual leave; enter 0.00 for an unpaid day and leave the status blank to record normal work instead. Everyone appears on their own site's sheet, including days spent at another site — those are marked △. Workshop weekdays have a 30-min unpaid dinner break. Peterlee petrol/convenience shifts over 4.50 hours also have a 30-min dinner break; other filling-station shifts do not. Any actual clocked break counts toward the 30 minutes. Completed weeks lock automatically at 12:00 on the following Monday. ${weekLocked?'<b>This week is LOCKED and cannot be edited.</b>':''}<br><span style="display:inline-block;background:#ffd875;border:1px solid #c98a00;padding:0 5px;border-radius:2px;color:#000;">Amber</span> = manually corrected. <span style="display:inline-block;background:#e8e0ff;border:1px dashed #6b4fc9;padding:0 5px;border-radius:2px;color:#000;">Purple</span> = never clocked out and was automatically closed at the applicable site cut-off — check and correct it here if wrong. <span class="att-pending-hol">⏳</span> = holiday requested and awaiting approval. Hover any cell for the actual times.</div>
   ${weekLocked ? `<div class="card" style="border-color:var(--amber);">
     <b>🔒 Timesheet locked</b>
     <div style="color:var(--muted);font-size:13px;margin-top:4px;">${lockInfo && lockInfo.lockedAt ? `Locked ${fmtTime(lockInfo.lockedAt)}${lockInfo.lockedBy?' by '+vaultEsc(lockInfo.lockedBy):''}.` : 'Locked by Upper Management.'}</div>
@@ -7176,10 +7209,15 @@ function attachHandlers(){
       if(!employeeInScope(emp)){ showToast('Not permitted for this site.', true); render(); return; }
       const editWeekIso=iso(weekStartMonday(fromIso(sel.dataset.absDate)));
       if(!requireTimesheetUnlocked(editWeekIso)){ render(); return; }
-      const existing = absenceFor(sel.dataset.absEmp, sel.dataset.absDate);
-      if((existing ? existing.type : '') === sel.value) return;
-      const ok = await setAbsence(sel.dataset.absEmp, sel.dataset.absDate, sel.value);
-      if(ok) showToast('Saved.');
+      const existing = absenceFor(sel.dataset.absEmp, sel.dataset.absDate,true);
+      // A deliberately blank bank-holiday status suppresses the automatic BHOL,
+      // e.g. when a manager records normal hours on a bank holiday.
+      const nextType = sel.value || (isTimesheetCalendarBHOL(sel.dataset.absDate)?'notbankholiday':'');
+      if((existing ? existing.type : '') === nextType) return;
+      const before=JSON.stringify(state.absences);
+      const ok = await setAbsence(sel.dataset.absEmp, sel.dataset.absDate, nextType);
+      if(ok){ showToast('Saved.'); render(); }
+      else { state.absences=JSON.parse(before); showToast('Not saved — check the connection.',true); render(); }
     });
   });
 
@@ -7187,12 +7225,12 @@ function attachHandlers(){
     inp.addEventListener('change', async ()=>{
       const emp = employeeById(inp.dataset.hrsEmp);
       if(!employeeInScope(emp)){ showToast('Not permitted for this site.', true); return; }
-      const weekIso = iso(weekStartMonday(state.admin.tsWeek));
-      if(!requireTimesheetUnlocked(weekIso)){ return; }
+      const weekIso = iso(weekStartMonday(fromIso(inp.dataset.hrsDate)));
+      if(!requireTimesheetUnlocked(weekIso)){ render(); return; }
       const raw = inp.value.trim();
       const parsed = raw==='' ? null : Number(raw);
       if(raw && (!Number.isFinite(parsed) || parsed<0)){
-        showToast('Enter hours as a positive number, e.g. 8.25', true);
+        showToast('Enter zero or positive hours, e.g. 0.00 or 8.25', true);
         inp.focus();
         return;
       }
@@ -7212,12 +7250,25 @@ function attachHandlers(){
       const ok = await saveTimesheetExtras();
       if(ok){
         showToast('Hours saved.');
-        inp.classList.add('hrs-overridden');
-        // No redraw at all: the figure is already on screen and saved. Totals
-        // catch up when the week or site is changed, which avoids destroying
-        // whatever the user is typing into next.
+        const data=computeAllShifts()[emp.id]||{shifts:[]};
+        const date=inp.dataset.hrsDate;
+        const holDates=approvedDatesForEmployee(emp.id);
+        const daily=timesheetPayrollDay(emp,date,data.shifts.filter(s=>s.date===date),data.openShift,extras.employees[emp.id],holDates.has(date));
+        inp.value=(daily.hours>0||daily.hasOverride||daily.isBHOL)?formatTimesheetHours(daily.hours,emp):'';
+        inp.classList.toggle('hrs-overridden',daily.hasOverride);
+        inp.classList.toggle('hrs-estimated',!daily.hasOverride&&data.shifts.some(s=>s.date===date&&s.autoClosed));
+        // Refresh payroll totals without redrawing the user's next input.
+        const row=inp.closest('tr');
+        const rec=timesheetRowsForWeek(weekIso).find(r=>r.employeeId===emp.id);
+        const total=row&&row.querySelector('[data-ts-paid-total]');
+        if(total) total.textContent=rec?rec.total:'';
+        const overtime=row&&row.querySelector('[data-ts-field="overtime"]');
+        if(overtime && document.activeElement!==overtime && (extras.employees[emp.id].overtime===undefined||extras.employees[emp.id].overtime==='')) overtime.value=rec?rec.overtime:'';
       } else {
+        if(previous===undefined) delete extras.employees[inp.dataset.hrsEmp].hoursOverride[inp.dataset.hrsDate];
+        else extras.employees[inp.dataset.hrsEmp].hoursOverride[inp.dataset.hrsDate]=previous;
         showToast('Not saved — check the connection.', true);
+        render();
       }
     });
     inp.addEventListener('keydown', e=>{
